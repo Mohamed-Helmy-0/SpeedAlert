@@ -1,11 +1,30 @@
 import AVFoundation
+import UserNotifications
 
-/// Plays the alert as media audio, so the silent switch does not mute it.
+/// The alert sound. play() uses media audio, so the silent switch does not mute it.
 /// It uses the media volume. Music gets quieter while it sounds.
 /// Use from the main thread only.
 final class Buzzer: NSObject, AVAudioPlayerDelegate {
     private let session = AVAudioSession.sharedInstance()
     private var player: AVAudioPlayer?
+
+    /// The same buzzer for a notification, which follows the silent switch.
+    let notificationSound: UNNotificationSound
+
+    override init() {
+        // iOS looks for notification sounds in Library/Sounds.
+        let folder = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0].appendingPathComponent("Sounds")
+        let name = "buzzer.wav"
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            // Must be readable while the phone is locked.
+            try buzzerSound().write(to: folder.appendingPathComponent(name), options: [.atomic, .noFileProtection])
+            notificationSound = UNNotificationSound(named: UNNotificationSoundName(name))
+        } catch {
+            notificationSound = .default
+        }
+        super.init()
+    }
 
     /// Returns false if iOS refused to play it, for example during a phone call.
     func play() -> Bool {

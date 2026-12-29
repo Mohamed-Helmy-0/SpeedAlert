@@ -5,6 +5,7 @@ import UserNotifications
 
 enum Keys {
     static let simulate = "simulate", auto = "auto", speed = "simSpeed", limit = "simLimit", margin = "margin"
+    static let ignoreSilent = "ignoreSilent"
 }
 
 /// Takes the speed and the limit once a second, compares them, and alerts.
@@ -33,7 +34,8 @@ final class SpeedEngine: NSObject, ObservableObject, CLLocationManagerDelegate, 
     override init() {
         super.init()
         UserDefaults.standard.register(defaults: [
-            Keys.simulate: true, Keys.auto: true, Keys.speed: 60.0, Keys.limit: 80.0, Keys.margin: 0.0
+            Keys.simulate: true, Keys.auto: true, Keys.speed: 60.0, Keys.limit: 80.0, Keys.margin: 0.0,
+            Keys.ignoreSilent: true
         ])
         manager.delegate = self
         notifications.delegate = self
@@ -162,8 +164,10 @@ final class SpeedEngine: NSObject, ObservableObject, CLLocationManagerDelegate, 
         let content = UNMutableNotificationContent()
         content.title = "Slow down: \(speed) in a \(limit) zone"
         content.body = road
-        // The buzzer is the sound. Use the normal one only if iOS refuses to play it.
-        content.sound = buzzer.play() ? nil : .default
+        // Media audio ignores the silent switch, a notification sound follows it.
+        // The notification also takes over if iOS refuses to play the media audio.
+        let played = UserDefaults.standard.bool(forKey: Keys.ignoreSilent) && buzzer.play()
+        content.sound = played ? nil : buzzer.notificationSound
         clearAlert()
         notifications.add(UNNotificationRequest(identifier: alertID, content: content, trigger: nil))
     }

@@ -20,6 +20,7 @@ struct MainView: View {
     @AppStorage(Keys.speed) private var simSpeed = 60.0
     @AppStorage(Keys.limit) private var simLimit = 80.0
     @AppStorage(Keys.margin) private var margin = 0.0
+    @AppStorage(Keys.ignoreSilent) private var ignoreSilent = true
 
     private var color: Color {
         if engine.speed < 0 || engine.limit <= 0 { return .secondary }
@@ -61,6 +62,12 @@ struct MainView: View {
                     Text("Road limit: \(Int(simLimit)) km/h")
                     Slider(value: $simLimit, in: 20...160, step: 10) { Text("Road limit") }
                 }
+            }
+            Section {
+                Toggle("Buzzer ignores silent mode", isOn: $ignoreSilent)
+            } footer: {
+                Text(ignoreSilent ? "Sounds even in silent mode, at the media volume. Keep the volume up."
+                                  : "Silent mode and Focus can mute the alert. Uses the ringtone and alerts volume.")
             }
             Section {
                 Text("Alert when over by more than \(Int(margin)) km/h")
