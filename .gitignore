@@ -3,7 +3,7 @@ build/
 Payload/
 SpeedAlert.xcodeproj/
 /Info.plist
-/checks
+/logic-tests
 build.log
 *.ipa
 .DS_Store
