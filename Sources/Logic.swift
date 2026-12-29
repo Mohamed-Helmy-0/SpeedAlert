@@ -228,3 +228,33 @@ func buzzerSound() -> Data {
     wav.append(samples)
     return wav
 }
+
+/// Saves battery. Full GPS while driving, and a short look once a minute while parked or at home.
+struct CheckRate {
+    static let drivingSpeed = 20
+    /// Slow for this long before resting, so traffic lights do not count.
+    static let restAfter = 180.0
+    static let every = 60.0
+    static let look = 15.0
+
+    private(set) var isResting = false
+    private var lastDriving: Double?
+    private var restStart = 0.0
+
+    /// Call once a second. speed is km/h, or below 0 if unknown. Returns true when full GPS is needed.
+    mutating func update(speed: Int, moved: Bool, now: Double) -> Bool {
+        if speed > Self.drivingSpeed || lastDriving == nil {
+            lastDriving = now
+            isResting = false
+        }
+        if !isResting {
+            if now - (lastDriving ?? now) < Self.restAfter { return true }
+            isResting = true
+            restStart = now
+            return false
+        }
+        if moved && now - restStart < Self.every { restStart = now - Self.every }
+        if now - restStart >= Self.every + Self.look { restStart = now }
+        return now - restStart >= Self.every
+    }
+}

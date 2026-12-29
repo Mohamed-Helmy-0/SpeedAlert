@@ -53,4 +53,15 @@ let wavSamples = wav.dropFirst(44).count / 2
 check(wav.starts(with: Data("RIFF".utf8)) && wavSamples == Int(22_050 * 0.35 * 3), "buzzer is a one second WAV")
 check(wav.count > 46 && Int16(bitPattern: UInt16(wav[44]) | UInt16(wav[45]) << 8) > 20_000, "buzzer is loud")
 
+var rate = CheckRate()
+var full: [Int] = []
+for t in 0..<400 { if rate.update(speed: 0, moved: false, now: Double(t)) { full.append(t) } }
+check(full == Array(0..<180) + Array(240..<255) + Array(315..<330) + Array(390..<400), "parked: GPS rests and looks once a minute")
+check(rate.update(speed: 21, moved: false, now: 400) && !rate.isResting, "driving wakes it")
+var redLight = true
+for t in 401..<520 { redLight = redLight && rate.update(speed: 0, moved: false, now: Double(t)) }
+check(redLight, "a red light does not rest it")
+for t in 520..<600 { _ = rate.update(speed: 0, moved: false, now: Double(t)) }
+check(rate.isResting && rate.update(speed: -1, moved: true, now: 600), "moving away looks at once")
+
 if failures > 0 { exit(1) }

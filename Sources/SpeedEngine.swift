@@ -16,6 +16,7 @@ final class SpeedEngine: NSObject, ObservableObject, CLLocationManagerDelegate, 
     @Published private(set) var speed = -1
     @Published private(set) var limit = 0
     @Published private(set) var isOver = false
+    @Published private(set) var isResting = false
     @Published private(set) var road = ""
     @Published var problem: String?
 
@@ -24,6 +25,9 @@ final class SpeedEngine: NSObject, ObservableObject, CLLocationManagerDelegate, 
     private let buzzer = Buzzer()
     private var logic = OverSpeedLogic()
     private var matcher = RoadMatcher()
+    private var rate = CheckRate()
+    /// Where the last rest or look began, to notice moving away.
+    private var restPlace: CLLocation?
     private var fix: CLLocation?
     private var timer: Timer?
     private var startedAt = Date()
@@ -43,6 +47,7 @@ final class SpeedEngine: NSObject, ObservableObject, CLLocationManagerDelegate, 
 
     var headline: String {
         if !isRunning { return "Stopped" }
+        if isResting { return "Saving battery" }
         if speed < 0 { return "Waiting for GPS" }
         if isOver { return "OVER SPEED" }
         return limit > 0 ? "Speed OK" : "Speed limit unknown"
@@ -75,7 +80,7 @@ final class SpeedEngine: NSObject, ObservableObject, CLLocationManagerDelegate, 
     private func begin() {
         guard !isRunning else { return }
         waitingForPermission = false
-        manager.desiredAccuracy = kCLLocationAccuracyBestForNavigation
+        useFullGPS(true)
         manager.distanceFilter = kCLDistanceFilterNone
         manager.activityType = .automotiveNavigation
         manager.pausesLocationUpdatesAutomatically = false
@@ -84,6 +89,8 @@ final class SpeedEngine: NSObject, ObservableObject, CLLocationManagerDelegate, 
         manager.startUpdatingLocation()
         logic = OverSpeedLogic()
         matcher = RoadMatcher()
+        rate = CheckRate()
+        restPlace = nil
         startedAt = Date()
         isRunning = true
         let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.check() }
@@ -101,6 +108,7 @@ final class SpeedEngine: NSObject, ObservableObject, CLLocationManagerDelegate, 
         fix = nil
         isRunning = false
         isOver = false
+        isResting = false
         speed = -1
         limit = 0
         road = ""
@@ -111,8 +119,12 @@ final class SpeedEngine: NSObject, ObservableObject, CLLocationManagerDelegate, 
         let simulated = settings.bool(forKey: Keys.simulate)
         if simulated != wasSimulated {
             matcher = RoadMatcher()
+            rate = CheckRate()
             wasSimulated = simulated
         }
+        let resting = !simulated && !updateRate()
+        if simulated { useFullGPS(true) }
+        if isResting != resting { isResting = resting }
         if simulated {
             limit = Int(settings.double(forKey: Keys.limit))
             speed = settings.bool(forKey: Keys.auto)
@@ -121,6 +133,8 @@ final class SpeedEngine: NSObject, ObservableObject, CLLocationManagerDelegate, 
             road = "Simulated car"
         } else if manager.accuracyAuthorization == .reducedAccuracy {
             noFix("Turn on Precise Location in Settings, Speed Alert, Location")
+        } else if resting {
+            noFix("Checking once a minute until you drive")
         } else if let fix, Date().timeIntervalSince(fix.timestamp) < 10, fix.horizontalAccuracy >= 0 {
             useFix(fix)
         } else {
@@ -135,6 +149,30 @@ final class SpeedEngine: NSObject, ObservableObject, CLLocationManagerDelegate, 
         case .cleared: clearAlert()
         case .none: break
         }
+    }
+
+    /// Returns true when speed must be checked every second.
+    /// Uses clock time, because system uptime stands still while the phone sleeps.
+    private func updateRate() -> Bool {
+        let recent = fix.flatMap { Date().timeIntervalSince($0.timestamp) < 10 ? $0 : nil }
+        let kmh = recent.map { $0.speed < 0 ? -1 : Int(($0.speed * 3.6).rounded()) } ?? -1
+        var moved = false
+        if rate.isResting, let recent, recent.horizontalAccuracy >= 0 {
+            if let from = restPlace {
+                moved = recent.distance(from: from) > 200 + recent.horizontalAccuracy + from.horizontalAccuracy
+            }
+            if restPlace == nil || moved { restPlace = recent }
+        }
+        let full = rate.update(speed: kmh, moved: moved, now: Date().timeIntervalSinceReferenceDate)
+        if !rate.isResting { restPlace = nil }
+        useFullGPS(full)
+        return full
+    }
+
+    /// Location never stops completely, or iOS would suspend the app while locked.
+    private func useFullGPS(_ full: Bool) {
+        let wanted = full ? kCLLocationAccuracyBestForNavigation : kCLLocationAccuracyHundredMeters
+        if manager.desiredAccuracy != wanted { manager.desiredAccuracy = wanted }
     }
 
     private func noFix(_ text: String) {
