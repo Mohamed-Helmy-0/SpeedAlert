@@ -20,6 +20,7 @@ final class SpeedEngine: NSObject, ObservableObject, CLLocationManagerDelegate, 
 
     private let manager = CLLocationManager()
     private let notifications = UNUserNotificationCenter.current()
+    private let buzzer = Buzzer()
     private var logic = OverSpeedLogic()
     private var matcher = RoadMatcher()
     private var fix: CLLocation?
@@ -93,6 +94,7 @@ final class SpeedEngine: NSObject, ObservableObject, CLLocationManagerDelegate, 
         timer?.invalidate()
         timer = nil
         manager.stopUpdatingLocation()
+        buzzer.stop()
         clearAlert()
         fix = nil
         isRunning = false
@@ -160,7 +162,8 @@ final class SpeedEngine: NSObject, ObservableObject, CLLocationManagerDelegate, 
         let content = UNMutableNotificationContent()
         content.title = "Slow down: \(speed) in a \(limit) zone"
         content.body = road
-        content.sound = .default
+        // The buzzer is the sound. Use the normal one only if iOS refuses to play it.
+        content.sound = buzzer.play() ? nil : .default
         clearAlert()
         notifications.add(UNNotificationRequest(identifier: alertID, content: content, trigger: nil))
     }

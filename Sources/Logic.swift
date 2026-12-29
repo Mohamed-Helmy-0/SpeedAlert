@@ -204,3 +204,27 @@ enum MapSquare {
         }
     }
 }
+
+/// The alert sound as a WAV file: three harsh buzzes, about one second in all.
+func buzzerSound() -> Data {
+    let rate = 22_050, pulse = 0.35, buzz = 0.25
+    var samples = Data()
+    for i in 0..<Int(Double(rate) * pulse * 3) {
+        let t = Double(i) / Double(rate)
+        var v = 0.0
+        if t.truncatingRemainder(dividingBy: pulse) < buzz {
+            // Two square waves slightly out of tune give the rough buzzer sound.
+            for hz in [620.0, 655.0] { v += sin(2 * .pi * hz * t) >= 0 ? 0.45 : -0.45 }
+        }
+        withUnsafeBytes(of: Int16(v * 32_767).littleEndian) { samples.append(contentsOf: $0) }
+    }
+    var wav = Data()
+    func text(_ s: String) { wav.append(contentsOf: s.utf8) }
+    func u32(_ n: Int) { withUnsafeBytes(of: UInt32(n).littleEndian) { wav.append(contentsOf: $0) } }
+    func u16(_ n: Int) { withUnsafeBytes(of: UInt16(n).littleEndian) { wav.append(contentsOf: $0) } }
+    text("RIFF"); u32(36 + samples.count); text("WAVE")
+    text("fmt "); u32(16); u16(1); u16(1); u32(rate); u32(rate * 2); u16(2); u16(16)
+    text("data"); u32(samples.count)
+    wav.append(samples)
+    return wav
+}

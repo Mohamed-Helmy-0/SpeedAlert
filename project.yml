@@ -18,10 +18,10 @@ targets:
       path: Info.plist
       properties:
         CFBundleDisplayName: Speed Alert
-        CFBundleShortVersionString: "0.2"
-        CFBundleVersion: "2"
+        CFBundleShortVersionString: "0.3"
+        CFBundleVersion: "3"
         UILaunchScreen: {}
-        UIBackgroundModes: [location]
+        UIBackgroundModes: [location, audio]
         NSLocationWhenInUseUsageDescription: Speed Alert uses your location to read your speed and find the speed limit of your road.
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         CFBundleIcons:

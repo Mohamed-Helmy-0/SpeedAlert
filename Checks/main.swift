@@ -48,4 +48,9 @@ check(RoadMatcher().nearest(roads, lat: 25.108, lon: 55.2001, heading: 180, accu
 check(RoadMatcher().nearest(roads, lat: 25.15, lon: 55.25, heading: nil, accuracy: 20) == nil, "no road nearby")
 check((try? MapSquare.parse(Data(#"{"elements":[],"remark":"timed out"}"#.utf8))) == nil, "partial answer is refused")
 
+let wav = buzzerSound()
+let wavSamples = wav.dropFirst(44).count / 2
+check(wav.starts(with: Data("RIFF".utf8)) && wavSamples == Int(22_050 * 0.35 * 3), "buzzer is a one second WAV")
+check(wav.count > 46 && Int16(bitPattern: UInt16(wav[44]) | UInt16(wav[45]) << 8) > 20_000, "buzzer is loud")
+
 if failures > 0 { exit(1) }
