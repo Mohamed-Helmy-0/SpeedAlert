@@ -1,0 +1,9 @@
+dist/
+build/
+Payload/
+SpeedAlert.xcodeproj/
+/Info.plist
+/checks
+build.log
+*.ipa
+.DS_Store

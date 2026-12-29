@@ -1,0 +1,44 @@
+name: Build iPhone app
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - name: Test the speed and road logic
+        run: |
+          set -o pipefail
+          { swiftc Sources/Logic.swift Checks/main.swift -o checks && ./checks; } 2>&1 | tee build.log
+      - name: Make the Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild -version
+          xcodebuild -project SpeedAlert.xcodeproj -scheme SpeedAlert -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build 2>&1 | tee build.log
+      - name: Show errors
+        if: failure()
+        run: |
+          echo "### Copy this to Claude" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          { grep -E "error:|failed|FAIL" build.log || tail -40 build.log || true; } 2>/dev/null | sort -u | head -40 >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+      - name: Pack the app
+        run: |
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/SpeedAlert.app Payload/
+          zip -qry SpeedAlert.ipa Payload
+      - uses: actions/upload-artifact@v6
+        with:
+          name: SpeedAlert-iPhone
+          path: SpeedAlert.ipa
+          if-no-files-found: error
