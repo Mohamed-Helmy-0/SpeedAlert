@@ -1,0 +1,29 @@
+name: SpeedAlert
+options:
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  SpeedAlert:
+    type: application
+    platform: iOS
+    sources: [Sources]
+    scheme: {}
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.speedalert.app
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: ""
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: Speed Alert
+        CFBundleShortVersionString: "0.2"
+        CFBundleVersion: "2"
+        UILaunchScreen: {}
+        UIBackgroundModes: [location]
+        NSLocationWhenInUseUsageDescription: Speed Alert uses your location to read your speed and find the speed limit of your road.
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        CFBundleIcons:
+          CFBundlePrimaryIcon:
+            CFBundleIconFiles: [AppIcon60x60]
