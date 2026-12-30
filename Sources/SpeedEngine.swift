@@ -1,3 +1,4 @@
+import CallKit
 import Combine
 import CoreLocation
 import Foundation
@@ -5,10 +6,10 @@ import UserNotifications
 
 enum Keys {
     static let simulate = "simulate", auto = "auto", speed = "simSpeed", limit = "simLimit", margin = "margin"
-    static let ignoreSilent = "ignoreSilent"
+    static let ignoreSilent = "ignoreSilent", minSpeed = "minSpeed", tone = "tone"
 }
 
-/// Takes the speed and the limit once a second, compares them, and alerts.
+/// Compares the speed and the limit at every GPS reading, about once a second, and alerts.
 /// iOS keeps it running with the screen locked because it is receiving location,
 /// so location stays on for the simulated car too.
 final class SpeedEngine: NSObject, ObservableObject, CLLocationManagerDelegate, UNUserNotificationCenterDelegate {
@@ -18,38 +19,69 @@ final class SpeedEngine: NSObject, ObservableObject, CLLocationManagerDelegate, 
     @Published private(set) var isOver = false
     @Published private(set) var isResting = false
     @Published private(set) var road = ""
+    @Published private(set) var place: Place?
+    @Published private(set) var ruling = AlertRule.Ruling(margin: 0)
     @Published var problem: String?
 
     private let manager = CLLocationManager()
     private let notifications = UNUserNotificationCenter.current()
     private let buzzer = Buzzer()
+    private let calls = CXCallObserver()
     private var logic = OverSpeedLogic()
     private var matcher = RoadMatcher()
     private var rate = CheckRate()
+    private var lead = SpeedLead()
+    private var lastCheck = Date.distantPast
     /// Where the last rest or look began, to notice moving away.
     private var restPlace: CLLocation?
     private var fix: CLLocation?
     private var timer: Timer?
     private var startedAt = Date()
-    private var wasSimulated = true
+    private var wasSimulated = false
     private var waitingForPermission = false
     private let alertID = "overspeed"
+    /// Two sets of buttons: the second is for places that already allow extra speed.
+    private let category = "over", allowedCategory = "overAllowed"
 
     override init() {
         super.init()
         UserDefaults.standard.register(defaults: [
-            Keys.simulate: true, Keys.auto: true, Keys.speed: 60.0, Keys.limit: 80.0, Keys.margin: 0.0,
-            Keys.ignoreSilent: true
+            Keys.auto: true, Keys.speed: 60.0, Keys.limit: 80.0, Keys.margin: 0.0,
+            Keys.ignoreSilent: true, Keys.minSpeed: 0.0, Keys.tone: Tone.buzzer.rawValue
         ])
+        // Always open with real GPS, so a forgotten test never hides real alerts.
+        UserDefaults.standard.set(false, forKey: Keys.simulate)
         manager.delegate = self
         notifications.delegate = self
+        let buttons = QuickChoice.allCases.map { UNNotificationAction(identifier: $0.rawValue, title: $0.title) }
+        notifications.setNotificationCategories([
+            UNNotificationCategory(identifier: category, actions: buttons, intentIdentifiers: []),
+            UNNotificationCategory(identifier: allowedCategory,
+                                   actions: buttons.filter { $0.identifier != QuickChoice.allowArea.rawValue },
+                                   intentIdentifiers: [])
+        ])
+    }
+
+    private var tone: Tone {
+        Tone(rawValue: UserDefaults.standard.string(forKey: Keys.tone) ?? "") ?? .buzzer
+    }
+
+    /// Lets you hear a tone while choosing it.
+    func preview(_ tone: Tone) { _ = buzzer.play(tone) }
+
+    /// Saves a rule for a place and applies it at once.
+    func apply(_ choice: QuickChoice, at place: Place) {
+        RuleStore.shared.add(choice, at: place)
+        if isRunning { check() }
     }
 
     var headline: String {
         if !isRunning { return "Stopped" }
         if isResting { return "Saving battery" }
         if speed < 0 { return "Waiting for GPS" }
+        if ruling.ignored { return "Alerts ignored here" }
         if isOver { return "OVER SPEED" }
+        if limit > 0 && speed > limit { return "Above the limit, no alert" }
         return limit > 0 ? "Speed OK" : "Speed limit unknown"
     }
 
@@ -90,10 +122,11 @@ final class SpeedEngine: NSObject, ObservableObject, CLLocationManagerDelegate, 
         logic = OverSpeedLogic()
         matcher = RoadMatcher()
         rate = CheckRate()
+        lead = SpeedLead()
         restPlace = nil
         startedAt = Date()
         isRunning = true
-        let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.check() }
+        let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(t, forMode: .common)
         timer = t
         check()
@@ -112,9 +145,18 @@ final class SpeedEngine: NSObject, ObservableObject, CLLocationManagerDelegate, 
         speed = -1
         limit = 0
         road = ""
+        place = nil
+        ruling = AlertRule.Ruling(margin: 0)
+    }
+
+    /// Real GPS is checked as each reading arrives. The timer drives the simulated car,
+    /// and takes over when readings stop.
+    private func tick() {
+        if UserDefaults.standard.bool(forKey: Keys.simulate) || Date().timeIntervalSince(lastCheck) > 1.5 { check() }
     }
 
     private func check() {
+        lastCheck = Date()
         let settings = UserDefaults.standard
         let simulated = settings.bool(forKey: Keys.simulate)
         if simulated != wasSimulated {
@@ -131,6 +173,7 @@ final class SpeedEngine: NSObject, ObservableObject, CLLocationManagerDelegate, 
                 ? autoSpeed(limit: limit, elapsed: Date().timeIntervalSince(startedAt))
                 : Int(settings.double(forKey: Keys.speed))
             road = "Simulated car"
+            place = .simulated
         } else if manager.accuracyAuthorization == .reducedAccuracy {
             noFix("Turn on Precise Location in Settings, Speed Alert, Location")
         } else if resting {
@@ -142,7 +185,11 @@ final class SpeedEngine: NSObject, ObservableObject, CLLocationManagerDelegate, 
         }
 
         let margin = Int(settings.double(forKey: Keys.margin))
-        let event = logic.update(speed: speed, limit: limit, margin: margin, now: ProcessInfo.processInfo.systemUptime)
+        ruling = AlertRule.ruling(RuleStore.shared.rules, at: place, margin: margin, now: Date())
+        let event = logic.update(speed: speed, limit: ruling.ignored ? 0 : limit, margin: ruling.margin,
+                                 minSpeed: Int(settings.double(forKey: Keys.minSpeed)),
+                                 trusted: !simulated && lead.isSteady,
+                                 now: ProcessInfo.processInfo.systemUptime)
         isOver = logic.isOver
         switch event {
         case .alert: alert()
@@ -179,16 +226,22 @@ final class SpeedEngine: NSObject, ObservableObject, CLLocationManagerDelegate, 
         speed = -1
         limit = 0
         road = text
+        place = nil
+        lead = SpeedLead()
     }
 
     private func useFix(_ fix: CLLocation) {
         let lat = fix.coordinate.latitude, lon = fix.coordinate.longitude
-        speed = fix.speed < 0 ? -1 : Int((fix.speed * 3.6).rounded())
+        let now = lead.update(speed: fix.speed, accuracy: fix.speedAccuracy,
+                              time: fix.timestamp.timeIntervalSinceReferenceDate,
+                              now: Date().timeIntervalSinceReferenceDate)
+        speed = now < 0 ? -1 : Int((now * 3.6).rounded())
         let heading = fix.course >= 0 && speed >= 10 ? fix.course : nil
         let store = RoadStore.shared
         let found = matcher.update(store.around(lat: lat, lon: lon), lat: lat, lon: lon,
                                    heading: heading, accuracy: fix.horizontalAccuracy)
         limit = found?.limit ?? 0
+        place = Place(lat: lat, lon: lon, road: found)
         if let found {
             road = found.limit > 0 ? found.name : "\(found.name) (the map has no limit here)"
         } else if store.isReady(lat: lat, lon: lon) {
@@ -202,10 +255,14 @@ final class SpeedEngine: NSObject, ObservableObject, CLLocationManagerDelegate, 
         let content = UNMutableNotificationContent()
         content.title = "Slow down: \(speed) in a \(limit) zone"
         content.body = road
+        content.categoryIdentifier = ruling.hasAllowance ? allowedCategory : category
+        if let place, let data = try? JSONEncoder().encode(place) { content.userInfo = ["place": data] }
         // Media audio ignores the silent switch, a notification sound follows it.
         // The notification also takes over if iOS refuses to play the media audio.
-        let played = UserDefaults.standard.bool(forKey: Keys.ignoreSilent) && buzzer.play()
-        content.sound = played ? nil : buzzer.notificationSound
+        let played = UserDefaults.standard.bool(forKey: Keys.ignoreSilent) && buzzer.play(tone)
+        // During a call iOS may silence the media audio without saying so, so send both.
+        let inCall = calls.calls.contains { !$0.hasEnded }
+        content.sound = played && !inCall ? nil : buzzer.notificationSound(tone)
         clearAlert()
         notifications.add(UNNotificationRequest(identifier: alertID, content: content, trigger: nil))
     }
@@ -222,6 +279,7 @@ final class SpeedEngine: NSObject, ObservableObject, CLLocationManagerDelegate, 
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         fix = locations.last
+        if isRunning && !UserDefaults.standard.bool(forKey: Keys.simulate) { check() }
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
@@ -233,5 +291,18 @@ final class SpeedEngine: NSObject, ObservableObject, CLLocationManagerDelegate, 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                 withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
         done([.banner, .sound])
+    }
+
+    // MARK: Buttons on the alert
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                withCompletionHandler done: @escaping () -> Void) {
+        let data = response.notification.request.content.userInfo["place"] as? Data
+        let place = data.flatMap { try? JSONDecoder().decode(Place.self, from: $0) }
+        let choice = QuickChoice(rawValue: response.actionIdentifier)
+        DispatchQueue.main.async {
+            if let choice, let place { self.apply(choice, at: place) }
+            done()
+        }
     }
 }

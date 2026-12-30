@@ -13,17 +13,20 @@ struct OverSpeedLogic {
     private var lastAlert = 0.0
 
     /// speed is km/h, or below 0 if unknown. limit is 0 if unknown. now is in seconds.
-    mutating func update(speed: Int, limit: Int, margin: Int, now: Double) -> Event {
+    /// Below minSpeed it never alerts, whatever the limit.
+    /// trusted means the reading cannot be a GPS jump, so one is enough to alert.
+    mutating func update(speed: Int, limit: Int, margin: Int, minSpeed: Int = 0, trusted: Bool = false,
+                         now: Double) -> Event {
         if speed < 0 || limit <= 0 {
             let was = isOver
             isOver = false
             count = 0
             return was ? .cleared : .none
         }
-        let fast = speed > limit + margin
+        let fast = speed > limit + margin && speed >= minSpeed
         if fast != isOver {
             count += 1
-            if count < Self.needed { return .none }
+            if count < (fast && trusted ? 1 : Self.needed) { return .none }
             count = 0
             isOver = fast
             if fast { lastAlert = now }
@@ -35,6 +38,45 @@ struct OverSpeedLogic {
             return .alert
         }
         return .none
+    }
+}
+
+/// GPS speed is smoothed, so it trails behind while the speed changes.
+/// This adds the change expected since the reading, and tells steady readings from GPS jumps.
+struct SpeedLead {
+    /// Seconds the smoothing is assumed to trail behind.
+    static let smoothing = 1.0
+    static let maxLead = 2.5
+    /// m/s per second. More than a car can do, so it must be a GPS jump.
+    static let jump = 6.0
+
+    private(set) var isSteady = false
+    private var history: [(time: Double, speed: Double)] = []
+
+    /// speed and accuracy are in m/s, below 0 if unknown. time is when the reading was made. All times in seconds.
+    mutating func update(speed: Double, accuracy: Double, time: Double, now: Double) -> Double {
+        guard speed >= 0 else {
+            self = SpeedLead()
+            return -1
+        }
+        if let last = history.last {
+            if time > last.time {
+                let gap = time - last.time
+                let smooth = gap < 3 && abs(speed - last.speed) / gap <= Self.jump
+                if !smooth { history = [] }
+                isSteady = smooth && accuracy >= 0 && accuracy <= 1.5
+                history.append((time: time, speed: speed))
+            }
+        } else {
+            history.append((time: time, speed: speed))
+        }
+        history.removeAll { $0.time < time - 2.5 }
+        guard isSteady, let first = history.first, let last = history.last, last.time - first.time >= 0.9 else { return speed }
+        let change = (last.speed - first.speed) / (last.time - first.time)
+        // Small changes are noise.
+        if abs(change) < 0.5 { return speed }
+        let lead = min(max(now - time, 0) + Self.smoothing, Self.maxLead)
+        return max(0, speed + min(max(change, -4), 4) * lead)
     }
 }
 
@@ -205,18 +247,183 @@ enum MapSquare {
     }
 }
 
-/// The alert sound as a WAV file: three harsh buzzes, about one second in all.
-func buzzerSound() -> Data {
-    let rate = 22_050, pulse = 0.35, buzz = 0.25
-    var samples = Data()
-    for i in 0..<Int(Double(rate) * pulse * 3) {
-        let t = Double(i) / Double(rate)
-        var v = 0.0
-        if t.truncatingRemainder(dividingBy: pulse) < buzz {
-            // Two square waves slightly out of tune give the rough buzzer sound.
-            for hz in [620.0, 655.0] { v += sin(2 * .pi * hz * t) >= 0 ? 0.45 : -0.45 }
+/// Where the car is, and on which road.
+struct Place: Codable, Equatable {
+    var lat: Double
+    var lon: Double
+    var roadName: String?
+    /// Only for roads without a name.
+    var roadID: Int64?
+
+    /// Far out at sea, so trying things with the simulated car never affects real driving.
+    static let simulated = Place(lat: 0, lon: 0, roadName: "Simulated car", roadID: nil)
+
+    init(lat: Double, lon: Double, roadName: String?, roadID: Int64?) {
+        self.lat = lat
+        self.lon = lon
+        self.roadName = roadName
+        self.roadID = roadID
+    }
+
+    init(lat: Double, lon: Double, road: Road?) {
+        let named = road.map { !$0.name.hasPrefix("Unnamed ") } ?? false
+        self.init(lat: lat, lon: lon, roadName: named ? road?.name : nil, roadID: named ? nil : road?.id)
+    }
+
+    /// Metres. Accurate enough for the sizes used here.
+    func distance(lat: Double, lon: Double) -> Double {
+        let dy = (lat - self.lat) * 111_320
+        let dx = (lon - self.lon) * 111_320 * cos(self.lat * .pi / 180)
+        return (dx * dx + dy * dy).squareRoot()
+    }
+}
+
+/// The choices on an alert.
+enum QuickChoice: String, CaseIterable, Identifiable {
+    case ignoreNow, ignoreRoad, ignoreArea, allowArea
+
+    static let extra = 20
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .ignoreNow: return "Ignore here for 1 hour"
+        case .ignoreRoad: return "Always ignore this road"
+        case .ignoreArea: return "Always ignore this area"
+        case .allowArea: return "Allow \(Self.extra) km/h over in this area"
         }
-        withUnsafeBytes(of: Int16(v * 32_767).littleEndian) { samples.append(contentsOf: $0) }
+    }
+}
+
+/// A saved road or area where alerts are ignored, or where some extra speed is allowed.
+struct AlertRule: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var name: String
+    var lat: Double
+    var lon: Double
+    /// Metres. A road rule has one too, because street names repeat across a city.
+    var radius: Double
+    /// Set for a rule about one road. Both nil means every road in the circle.
+    var roadName: String?
+    var roadID: Int64?
+    var ignore: Bool
+    /// km/h over the limit before alerting. Replaces the general margin. Not used when ignoring.
+    var extra = QuickChoice.extra
+    /// When it ends, or nil for always.
+    var until: Date?
+
+    var isRoad: Bool { roadName != nil || roadID != nil }
+
+    func isActive(_ now: Date) -> Bool { until.map { now < $0 } ?? true }
+
+    func covers(_ place: Place, now: Date) -> Bool {
+        guard isActive(now), place.distance(lat: lat, lon: lon) <= radius else { return false }
+        if let roadName { return roadName == place.roadName }
+        if let roadID { return roadID == place.roadID }
+        return true
+    }
+
+    static func quick(_ choice: QuickChoice, at place: Place, now: Date) -> AlertRule {
+        let wantsRoad = choice == .ignoreNow || choice == .ignoreRoad
+        let isRoad = wantsRoad && (place.roadName != nil || place.roadID != nil)
+        let label = place.roadName ?? "Unnamed road"
+        return AlertRule(
+            name: isRoad ? label : "Area near \(label)",
+            lat: place.lat, lon: place.lon,
+            radius: isRoad || choice == .allowArea ? 5_000 : 1_000,
+            roadName: isRoad ? place.roadName : nil,
+            roadID: isRoad ? place.roadID : nil,
+            ignore: choice != .allowArea,
+            until: choice == .ignoreNow ? now.addingTimeInterval(3_600) : nil)
+    }
+
+    struct Ruling: Equatable {
+        var ignored = false
+        var margin: Int
+        var hasAllowance = false
+    }
+
+    /// Ignoring wins. Otherwise a road beats an area, and a small circle beats a big one.
+    static func ruling(_ rules: [AlertRule], at place: Place?, margin: Int, now: Date) -> Ruling {
+        var result = Ruling(margin: margin)
+        guard let place else { return result }
+        let here = rules.filter { $0.covers(place, now: now) }
+        result.ignored = here.contains { $0.ignore }
+        let best = here.filter { !$0.ignore }.min {
+            ($0.isRoad ? 0 : 1, $0.radius) < ($1.isRoad ? 0 : 1, $1.radius)
+        }
+        if let best {
+            result.margin = best.extra
+            result.hasAllowance = true
+        }
+        return result
+    }
+}
+
+/// The alert sounds to choose from.
+enum Tone: String, CaseIterable, Identifiable {
+    case buzzer, beeps, siren, horn, chime
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .buzzer: return "Buzzer"
+        case .beeps: return "Fast beeps"
+        case .siren: return "Siren"
+        case .horn: return "Horn"
+        case .chime: return "Soft chime"
+        }
+    }
+
+    var seconds: Double {
+        switch self {
+        case .buzzer: return 0.35 * 3
+        case .beeps: return 1.0
+        case .siren: return 1.6
+        case .horn: return 0.9
+        case .chime: return 1.2
+        }
+    }
+
+    /// Square waves sound harsh, sine waves sound soft.
+    var isHarsh: Bool { self == .buzzer || self == .horn || self == .beeps }
+
+    /// Two frequencies in Hz and the volume from 0 to 1, at a time in seconds.
+    func wave(at t: Double) -> (hz: [Double], volume: Double) {
+        switch self {
+        case .buzzer:
+            // Slightly out of tune gives the rough buzzer sound.
+            return ([620, 655], t.truncatingRemainder(dividingBy: 0.35) < 0.25 ? 1 : 0)
+        case .beeps:
+            return ([1_400, 1_400], t.truncatingRemainder(dividingBy: 0.2) < 0.1 ? 1 : 0)
+        case .siren:
+            let part = t.truncatingRemainder(dividingBy: 0.8) / 0.4
+            let hz = 700 + 700 * (part < 1 ? part : 2 - part)
+            return ([hz, hz], 1)
+        case .horn:
+            return ([349, 440], 1)
+        case .chime:
+            let second = t >= 0.4
+            let hz: Double = second ? 659 : 880
+            return ([hz, hz], exp(-4 * (second ? t - 0.4 : t)))
+        }
+    }
+}
+
+/// An alert sound as a WAV file.
+func toneSound(_ tone: Tone) -> Data {
+    let rate = 22_050
+    var samples = Data()
+    var phase = [0.0, 0.0]
+    for i in 0..<Int(Double(rate) * tone.seconds) {
+        let (hz, volume) = tone.wave(at: Double(i) / Double(rate))
+        var v = 0.0
+        for n in 0..<2 {
+            let s = sin(2 * .pi * phase[n])
+            if tone.isHarsh { v += s >= 0 ? 0.45 : -0.45 } else { v += 0.45 * s }
+            phase[n] += hz[n] / Double(rate)
+        }
+        withUnsafeBytes(of: Int16(v * volume * 32_767).littleEndian) { samples.append(contentsOf: $0) }
     }
     var wav = Data()
     func text(_ s: String) { wav.append(contentsOf: s.utf8) }

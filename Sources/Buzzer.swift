@@ -7,36 +7,39 @@ import UserNotifications
 final class Buzzer: NSObject, AVAudioPlayerDelegate {
     private let session = AVAudioSession.sharedInstance()
     private var player: AVAudioPlayer?
+    private var playerTone: Tone?
 
-    /// The same buzzer for a notification, which follows the silent switch.
-    let notificationSound: UNNotificationSound
-
-    override init() {
+    /// The same tone for a notification, which follows the silent switch.
+    func notificationSound(_ tone: Tone) -> UNNotificationSound {
         // iOS looks for notification sounds in Library/Sounds.
         let folder = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0].appendingPathComponent("Sounds")
-        let name = "buzzer.wav"
+        let name = "tone-\(tone.rawValue).wav"
+        let file = folder.appendingPathComponent(name)
         do {
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            // Must be readable while the phone is locked.
-            try buzzerSound().write(to: folder.appendingPathComponent(name), options: [.atomic, .noFileProtection])
-            notificationSound = UNNotificationSound(named: UNNotificationSoundName(name))
+            if !FileManager.default.fileExists(atPath: file.path) {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                // Must be readable while the phone is locked.
+                try toneSound(tone).write(to: file, options: [.atomic, .noFileProtection])
+            }
+            return UNNotificationSound(named: UNNotificationSoundName(name))
         } catch {
-            notificationSound = .default
+            return .default
         }
-        super.init()
     }
 
     /// Returns false if iOS refused to play it, for example during a phone call.
-    func play() -> Bool {
+    func play(_ tone: Tone) -> Bool {
         do {
             // Mixing with other audio is what lets it start while the phone is locked.
             try session.setCategory(.playback, mode: .default, options: [.mixWithOthers, .duckOthers])
             try session.setActive(true)
-            let p = try player ?? AVAudioPlayer(data: buzzerSound())
+            if playerTone != tone { player?.stop(); player = nil }
+            let p = try player ?? AVAudioPlayer(data: toneSound(tone))
             p.delegate = self
             p.volume = 1
             p.currentTime = 0
             player = p
+            playerTone = tone
             if p.play() { return true }
         } catch { }
         stop()
