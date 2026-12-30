@@ -185,7 +185,7 @@ final class SpeedEngine: NSObject, ObservableObject, CLLocationManagerDelegate, 
         }
 
         let margin = Int(settings.double(forKey: Keys.margin))
-        ruling = AlertRule.ruling(RuleStore.shared.rules, at: place, margin: margin, now: Date())
+        ruling = AlertRule.ruling(RuleStore.shared.rules, at: place, limit: limit, margin: margin, now: Date())
         let event = logic.update(speed: speed, limit: ruling.ignored ? 0 : limit, margin: ruling.margin,
                                  minSpeed: Int(settings.double(forKey: Keys.minSpeed)),
                                  trusted: !simulated && lead.isSteady,

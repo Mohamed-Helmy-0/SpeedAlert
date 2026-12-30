@@ -311,13 +311,19 @@ struct AlertRule: Codable, Identifiable, Equatable {
     var extra = QuickChoice.extra
     /// When it ends, or nil for always.
     var until: Date?
+    /// Set for a whole emirate. Its border is used and the circle is not.
+    var emirate: String?
+    /// Extra speed only where the limit is this or less, or nil for every limit.
+    var maxLimit: Int?
 
     var isRoad: Bool { roadName != nil || roadID != nil }
 
     func isActive(_ now: Date) -> Bool { until.map { now < $0 } ?? true }
 
     func covers(_ place: Place, now: Date) -> Bool {
-        guard isActive(now), place.distance(lat: lat, lon: lon) <= radius else { return false }
+        guard isActive(now) else { return false }
+        if let emirate { return Emirate.find(emirate)?.contains(lat: place.lat, lon: place.lon) ?? false }
+        guard place.distance(lat: lat, lon: lon) <= radius else { return false }
         if let roadName { return roadName == place.roadName }
         if let roadID { return roadID == place.roadID }
         return true
@@ -344,12 +350,12 @@ struct AlertRule: Codable, Identifiable, Equatable {
     }
 
     /// Ignoring wins. Otherwise a road beats an area, and a small circle beats a big one.
-    static func ruling(_ rules: [AlertRule], at place: Place?, margin: Int, now: Date) -> Ruling {
+    static func ruling(_ rules: [AlertRule], at place: Place?, limit: Int, margin: Int, now: Date) -> Ruling {
         var result = Ruling(margin: margin)
         guard let place else { return result }
         let here = rules.filter { $0.covers(place, now: now) }
         result.ignored = here.contains { $0.ignore }
-        let best = here.filter { !$0.ignore }.min {
+        let best = here.filter { !$0.ignore && limit <= ($0.maxLimit ?? Int.max) }.min {
             ($0.isRoad ? 0 : 1, $0.radius) < ($1.isRoad ? 0 : 1, $1.radius)
         }
         if let best {

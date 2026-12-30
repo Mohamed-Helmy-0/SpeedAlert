@@ -83,8 +83,8 @@ let spot = Place(lat: 25.105, lon: 55.20, road: roads[0])
 let sameRoad = Place(lat: 25.12, lon: 55.20, road: roads[0])
 let otherRoad = Place(lat: 25.105, lon: 55.20, road: roads[2])
 let farAway = Place(lat: 25.30, lon: 55.20, road: roads[0])
-func ruling(_ rules: [AlertRule], _ place: Place, after seconds: Double = 0) -> AlertRule.Ruling {
-    AlertRule.ruling(rules, at: place, margin: 5, now: now.addingTimeInterval(seconds))
+func ruling(_ rules: [AlertRule], _ place: Place, limit: Int = 80, after seconds: Double = 0) -> AlertRule.Ruling {
+    AlertRule.ruling(rules, at: place, limit: limit, margin: 5, now: now.addingTimeInterval(seconds))
 }
 let ignoreRoad = AlertRule.quick(.ignoreRoad, at: spot, now: now)
 check(ruling([ignoreRoad], sameRoad, after: 1e8).ignored, "an ignored road stays ignored")
@@ -106,6 +106,27 @@ let ignoreUnnamed = AlertRule.quick(.ignoreRoad, at: Place(lat: 25.105, lon: 55.
 check(ruling([ignoreUnnamed], Place(lat: 25.105, lon: 55.20, road: unnamed)).ignored
     && !ruling([ignoreUnnamed], Place(lat: 25.105, lon: 55.20, road: unnamed2)).ignored, "unnamed roads are told apart")
 check((try? JSONDecoder().decode(AlertRule.self, from: JSONEncoder().encode(ignoreNow))) == ignoreNow, "rules can be saved")
+
+func spotAt(_ lat: Double, _ lon: Double) -> Place { Place(lat: lat, lon: lon, roadName: "E311", roadID: nil) }
+let dubai = Emirate.dubai.rule
+check(Emirate.dubai.outlines.allSatisfy { $0.count > 3 && $0.first == $0.last }, "Dubai border is closed")
+check([(25.1972, 55.2744), (25.08, 55.14), (24.80, 56.12)].allSatisfy { Emirate.dubai.contains(lat: $0.0, lon: $0.1) },
+      "Burj Khalifa, Marina and Hatta are in Dubai")
+check(![(25.3463, 55.4209), (24.4539, 54.3773)].contains { Emirate.dubai.contains(lat: $0.0, lon: $0.1) },
+      "Sharjah and Abu Dhabi are not in Dubai")
+for gate in Emirate.dubai.gates {
+    let place = spotAt(gate.point.lat, gate.point.lon)
+    check(ruling([dubai], place, limit: 140).margin == 5 && ruling([dubai], place, limit: 110).margin == 20,
+          "\(gate.detail): extra speed starts when 140 ends")
+}
+check(ruling([dubai], spotAt(24.80, 54.90), limit: 110).margin == 5, "no extra speed before Dubai")
+var ownArea = allowArea
+ownArea.lat = 25.1972
+ownArea.lon = 55.2744
+ownArea.extra = 10
+check(ruling([dubai, ownArea], spotAt(25.1972, 55.2744)).margin == 10, "your own area beats the emirate")
+let version4 = #"{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","name":"Old","lat":25,"lon":55,"radius":1000,"ignore":true,"extra":20}"#
+check((try? JSONDecoder().decode(AlertRule.self, from: Data(version4.utf8)))?.name == "Old", "places saved by version 0.4 still open")
 
 logic = OverSpeedLogic()
 check(logic.update(speed: 81, limit: 80, margin: 0, trusted: true, now: 0) == .alert, "a trusted reading alerts at once")

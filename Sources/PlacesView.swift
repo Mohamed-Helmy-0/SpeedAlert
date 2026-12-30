@@ -45,6 +45,29 @@ struct PlacesView: View {
 
     var body: some View {
         List {
+            if !mapped.isEmpty {
+                Section {
+                    RulesMap(rules: mapped).frame(height: 280).listRowInsets(EdgeInsets())
+                    NavigationLink("Open the big map") {
+                        RulesMap(rules: mapped)
+                            .ignoresSafeArea(edges: .bottom)
+                            .navigationTitle("Saved places")
+                            .navigationBarTitleDisplayMode(.inline)
+                    }
+                } footer: {
+                    Text("Orange allows extra speed. Grey ignores alerts. Pins show where the limit changes. Borders © OpenStreetMap contributors.")
+                }
+            }
+            let missing = Emirate.all.filter { emirate in !store.rules.contains { $0.emirate == emirate.id } }
+            if !missing.isEmpty {
+                Section {
+                    ForEach(missing, id: \.id) { emirate in
+                        Button("Add \(emirate.name), \(emirate.extra) km/h over") { store.save(emirate.rule) }
+                    }
+                } footer: {
+                    Text("Uses the real border, on roads with a limit up to 120. You can change it after adding.")
+                }
+            }
             Section {
                 ForEach(store.rules) { rule in
                     Button { editing = rule } label: {
@@ -72,10 +95,18 @@ struct PlacesView: View {
         .onAppear { store.removeExpired() }
     }
 
+    /// The simulated car's place is out at sea, so it is left out.
+    private var mapped: [AlertRule] { store.rules.filter { $0.roadName != Place.simulated.roadName } }
+
     private func summary(_ rule: AlertRule) -> String {
         var text = rule.ignore ? "Alerts ignored" : "\(rule.extra) km/h over allowed"
-        text += rule.isRoad ? ", this road" : ", every road"
-        text += " within \(distanceText(rule.radius))"
+        if rule.emirate != nil {
+            text += ", inside the border"
+        } else {
+            text += rule.isRoad ? ", this road" : ", every road"
+            text += " within \(distanceText(rule.radius))"
+        }
+        if !rule.ignore, let limit = rule.maxLimit { text += ", limits up to \(limit)" }
         if let until = rule.until { text += ", until \(until.formatted(date: .omitted, time: .shortened))" }
         return text
     }
@@ -107,6 +138,14 @@ private struct PlaceEditor: View {
                 set: { rule.radius = max(100, (pow(10, $0) / 100).rounded() * 100) })
     }
 
+    private var hasMaxLimit: Binding<Bool> {
+        Binding(get: { rule.maxLimit != nil }, set: { rule.maxLimit = $0 ? 120 : nil })
+    }
+
+    private var maxLimit: Binding<Int> {
+        Binding(get: { rule.maxLimit ?? 120 }, set: { rule.maxLimit = $0 })
+    }
+
     private var isSimulated: Bool { rule.roadName == Place.simulated.roadName }
 
     var body: some View {
@@ -120,17 +159,33 @@ private struct PlaceEditor: View {
                 .pickerStyle(.segmented)
                 if !rule.ignore {
                     Stepper("Up to \(rule.extra) km/h over the limit", value: $rule.extra, in: 0...60, step: 5)
+                    Toggle("Not on faster roads", isOn: hasMaxLimit)
+                    if rule.maxLimit != nil {
+                        Stepper("Only where the limit is \(maxLimit.wrappedValue) or less", value: maxLimit, in: 40...160, step: 10)
+                    }
                 }
                 if let until = rule.until {
                     Text("Ends at \(until.formatted(date: .omitted, time: .shortened))")
                     Button("Keep always") { rule.until = nil }
                 }
             }
-            if !isSimulated {
+            if rule.emirate != nil {
+                Section {
+                    RulesMap(rules: [rule]).frame(height: 360).listRowInsets(EdgeInsets())
+                } header: {
+                    Text("Inside the border")
+                } footer: {
+                    Text("Pins show where the limit changes. Border © OpenStreetMap contributors.")
+                }
+            } else if !isSimulated {
                 Section {
                     Text("Within \(distanceText(rule.radius))")
                     Slider(value: size, in: 2...5) { Text("Size") }
-                    AreaMap(rule: $rule).frame(height: 320).listRowInsets(EdgeInsets())
+                    RulesMap(rules: [rule]) {
+                        rule.lat = $0.latitude
+                        rule.lon = $0.longitude
+                    }
+                    .frame(height: 320).listRowInsets(EdgeInsets())
                 } header: {
                     Text(rule.isRoad ? "Only on \(rule.roadName ?? "this unnamed road")" : "Every road in the circle")
                 } footer: {
@@ -138,7 +193,7 @@ private struct PlaceEditor: View {
                 }
             }
         }
-        .navigationTitle(rule.isRoad ? "Road" : "Area")
+        .navigationTitle(rule.emirate != nil ? "Emirate" : rule.isRoad ? "Road" : "Area")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
@@ -152,61 +207,87 @@ private struct PlaceEditor: View {
     }
 }
 
-/// Shows the circle of a rule. Tap to move it.
-private struct AreaMap: UIViewRepresentable {
-    @Binding var rule: AlertRule
+/// Draws saved places: orange allows extra speed, grey ignores alerts. Pins mark where the limit changes.
+private struct RulesMap: UIViewRepresentable {
+    let rules: [AlertRule]
+    var onTap: ((CLLocationCoordinate2D) -> Void)?
 
-    func makeCoordinator() -> Coordinator { Coordinator(rule: $rule) }
+    func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> MKMapView {
         let map = MKMapView()
         map.delegate = context.coordinator
         map.showsUserLocation = true
-        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped(_:)))
-        map.addGestureRecognizer(tap)
+        if onTap != nil {
+            let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped(_:)))
+            map.addGestureRecognizer(tap)
+        }
         return map
     }
 
     func updateUIView(_ map: MKMapView, context: Context) {
-        context.coordinator.rule = $rule
-        context.coordinator.draw(on: map)
+        context.coordinator.onTap = onTap
+        context.coordinator.draw(rules, on: map)
     }
 
     @MainActor
     final class Coordinator: NSObject, MKMapViewDelegate {
-        var rule: Binding<AlertRule>
-        private var circle: MKCircle?
+        var onTap: ((CLLocationCoordinate2D) -> Void)?
+        private var drawn: [AlertRule] = []
+        private var pins: [MKPointAnnotation] = []
+        private static let ignored = "ignored"
 
-        init(rule: Binding<AlertRule>) { self.rule = rule }
+        func draw(_ rules: [AlertRule], on map: MKMapView) {
+            guard rules != drawn else { return }
+            // Moving a circle must not move the map under the finger.
+            let refit = rules.map(\.id) != drawn.map(\.id) || rules.map(\.radius) != drawn.map(\.radius)
+            drawn = rules
+            map.removeOverlays(map.overlays)
+            map.removeAnnotations(pins)
+            pins = []
+            var area = MKMapRect.null
+            for rule in rules {
+                for shape in shapes(rule) {
+                    if rule.ignore { (shape as MKShape).title = Self.ignored }
+                    map.addOverlay(shape)
+                    area = area.union(shape.boundingMapRect)
+                }
+                if !rule.ignore, let emirate = rule.emirate.flatMap(Emirate.find) {
+                    for gate in emirate.gates {
+                        let pin = MKPointAnnotation()
+                        pin.coordinate = CLLocationCoordinate2D(latitude: gate.point.lat, longitude: gate.point.lon)
+                        pin.title = gate.title
+                        pin.subtitle = gate.detail
+                        pins.append(pin)
+                    }
+                }
+            }
+            map.addAnnotations(pins)
+            if refit && !area.isNull {
+                map.setRegion(MKCoordinateRegion(area.insetBy(dx: -area.width * 0.1, dy: -area.height * 0.1)), animated: false)
+            }
+        }
 
-        func draw(on map: MKMapView) {
-            let now = rule.wrappedValue
-            let center = CLLocationCoordinate2D(latitude: now.lat, longitude: now.lon)
-            let resized = circle?.radius != now.radius
-            if let circle {
-                if !resized && circle.coordinate.latitude == now.lat && circle.coordinate.longitude == now.lon { return }
-                map.removeOverlay(circle)
+        private func shapes(_ rule: AlertRule) -> [MKShape & MKOverlay] {
+            if let emirate = rule.emirate.flatMap(Emirate.find) {
+                return emirate.outlines.map { outline in
+                    let path = outline.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
+                    return MKPolygon(coordinates: path, count: path.count)
+                }
             }
-            let new = MKCircle(center: center, radius: now.radius)
-            circle = new
-            map.addOverlay(new)
-            if resized {
-                map.setRegion(MKCoordinateRegion(center: center, latitudinalMeters: now.radius * 2.5,
-                                                 longitudinalMeters: now.radius * 2.5), animated: false)
-            }
+            return [MKCircle(center: CLLocationCoordinate2D(latitude: rule.lat, longitude: rule.lon), radius: rule.radius)]
         }
 
         @objc func tapped(_ gesture: UITapGestureRecognizer) {
             guard let map = gesture.view as? MKMapView else { return }
-            let at = map.convert(gesture.location(in: map), toCoordinateFrom: map)
-            rule.wrappedValue.lat = at.latitude
-            rule.wrappedValue.lon = at.longitude
+            onTap?(map.convert(gesture.location(in: map), toCoordinateFrom: map))
         }
 
         func mapView(_ map: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
-            let r = MKCircleRenderer(overlay: overlay)
-            r.strokeColor = .systemOrange
-            r.fillColor = UIColor.systemOrange.withAlphaComponent(0.2)
+            let r: MKOverlayPathRenderer = overlay is MKPolygon ? MKPolygonRenderer(overlay: overlay) : MKCircleRenderer(overlay: overlay)
+            let color: UIColor = (overlay as? MKShape)?.title == Self.ignored ? .systemGray : .systemOrange
+            r.strokeColor = color
+            r.fillColor = color.withAlphaComponent(0.2)
             r.lineWidth = 3
             return r
         }
