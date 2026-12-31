@@ -75,7 +75,8 @@ struct TripRecorder {
         trackCrossing(r, isAbove: level > 0)
         guard r.speed > Self.moving else { return }
         trip?.end = r.time
-        trip?.topSpeed = max(trip?.topSpeed ?? 0, r.speed)
+        let top = max(trip?.topSpeed ?? 0, r.speed)
+        trip?.topSpeed = top
         if let road = r.road {
             if trip?.from == nil { trip?.from = road }
             trip?.to = road
