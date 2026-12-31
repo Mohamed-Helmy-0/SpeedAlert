@@ -10,6 +10,7 @@ struct DriveView: View {
     @State private var choosing = false
     /// The place when the choices opened, so driving on does not change it.
     @State private var chosenPlace: Place?
+    @State private var reporting: ReportedRoad?
 
     private static let signRed = Color(red: 200 / 255, green: 16 / 255, blue: 46 / 255)
 
@@ -29,6 +30,9 @@ struct DriveView: View {
         .background((engine.isOver ? Self.signRed : Color(.systemBackground)).ignoresSafeArea())
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: engine.isOver)
         .modifier(SolidTabBar())
+        .sheet(item: $reporting) { place in
+            NavigationStack { LimitReportView(place: place) }
+        }
         .confirmationDialog("Alerts here", isPresented: $choosing, titleVisibility: .visible) {
             ForEach(QuickChoice.allCases.filter { $0 != .allowArea || !engine.ruling.hasAllowance }) { choice in
                 Button(choice.title) {
@@ -46,7 +50,7 @@ struct DriveView: View {
                     .frame(maxWidth: .infinity)
                 VStack(spacing: 12) {
                     header
-                    SpeedSign(limit: engine.limit, size: 96)
+                    sign(96)
                     status
                     buttons
                 }
@@ -57,7 +61,7 @@ struct DriveView: View {
                 header
                 Spacer(minLength: 0)
                 speed
-                SpeedSign(limit: engine.limit, size: 136)
+                sign(136)
                 status
                 Spacer(minLength: 0)
                 buttons
@@ -98,6 +102,22 @@ struct DriveView: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(engine.speed < 0 ? "Speed unknown" : "Speed \(engine.speed) kilometers per hour")
+    }
+
+    private func sign(_ size: CGFloat) -> some View {
+        VStack(spacing: 4) {
+            SpeedSign(limit: engine.limit, size: size)
+            if engine.place?.roadName != nil || engine.place?.roadID != nil, !simulate {
+                Button(engine.usesOwnLimit ? "Your limit. Change?" : "Wrong limit?") {
+                    if let road = engine.currentRoad, let place = engine.place {
+                        reporting = ReportedRoad(road: road, lat: place.lat, lon: place.lon)
+                    }
+                }
+                .font(.subheadline.bold())
+                .foregroundColor(ink)
+                .frame(minHeight: 44)
+            }
+        }
     }
 
     private var status: some View {

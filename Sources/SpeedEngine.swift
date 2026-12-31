@@ -6,7 +6,7 @@ import UserNotifications
 
 enum Keys {
     static let simulate = "simulate", auto = "auto", speed = "simSpeed", limit = "simLimit", margin = "margin"
-    static let ignoreSilent = "ignoreSilent", minSpeed = "minSpeed", tone = "tone"
+    static let ignoreSilent = "ignoreSilent", minSpeed = "minSpeed", tone = "tone", recordTrips = "recordTrips"
 }
 
 /// Compares the speed and the limit at every GPS reading, about once a second, and alerts.
@@ -22,6 +22,9 @@ final class SpeedEngine: NSObject, ObservableObject, CLLocationManagerDelegate, 
     @Published private(set) var place: Place?
     @Published private(set) var ruling = AlertRule.Ruling(margin: 0)
     @Published var problem: String?
+    /// The road under the car, for reporting a wrong limit.
+    private(set) var currentRoad: Road?
+    @Published private(set) var usesOwnLimit = false
 
     private let manager = CLLocationManager()
     private let notifications = UNUserNotificationCenter.current()
@@ -31,6 +34,9 @@ final class SpeedEngine: NSObject, ObservableObject, CLLocationManagerDelegate, 
     private var matcher = RoadMatcher()
     private var rate = CheckRate()
     private var lead = SpeedLead()
+    private var recorder = TripRecorder()
+    private var lastRecorded: Date?
+    private var tripSavedAt = Date.distantPast
     private var lastCheck = Date.distantPast
     /// Where the last rest or look began, to notice moving away.
     private var restPlace: CLLocation?
@@ -47,7 +53,8 @@ final class SpeedEngine: NSObject, ObservableObject, CLLocationManagerDelegate, 
         super.init()
         UserDefaults.standard.register(defaults: [
             Keys.auto: true, Keys.speed: 60.0, Keys.limit: 80.0, Keys.margin: 0.0,
-            Keys.ignoreSilent: true, Keys.minSpeed: 0.0, Keys.tone: Tone.buzzer.rawValue
+            Keys.ignoreSilent: true, Keys.minSpeed: 0.0, Keys.tone: Tone.buzzer.rawValue,
+            Keys.recordTrips: true
         ])
         // Always open with real GPS, so a forgotten test never hides real alerts.
         UserDefaults.standard.set(false, forKey: Keys.simulate)
@@ -138,7 +145,10 @@ final class SpeedEngine: NSObject, ObservableObject, CLLocationManagerDelegate, 
         manager.stopUpdatingLocation()
         buzzer.stop()
         clearAlert()
+        endTrip()
         fix = nil
+        currentRoad = nil
+        usesOwnLimit = false
         isRunning = false
         isOver = false
         isResting = false
@@ -174,6 +184,8 @@ final class SpeedEngine: NSObject, ObservableObject, CLLocationManagerDelegate, 
                 : Int(settings.double(forKey: Keys.speed))
             road = "Simulated car"
             place = .simulated
+            currentRoad = nil
+            usesOwnLimit = false
         } else if manager.accuracyAuthorization == .reducedAccuracy {
             noFix("Turn on Precise Location in Settings, Speed Alert, Location")
         } else if resting {
@@ -196,6 +208,38 @@ final class SpeedEngine: NSObject, ObservableObject, CLLocationManagerDelegate, 
         case .cleared: clearAlert()
         case .none: break
         }
+        recordTrip(simulated: simulated)
+    }
+
+    /// Saves the trip once a minute, so little is lost if iOS closes the app.
+    private func recordTrip(simulated: Bool) {
+        if simulated || !UserDefaults.standard.bool(forKey: Keys.recordTrips) {
+            endTrip()
+            return
+        }
+        let now = Date()
+        if speed >= 0, let place, let fix, fix.timestamp != lastRecorded {
+            lastRecorded = fix.timestamp
+            recorder.add(TripReading(time: fix.timestamp, lat: place.lat, lon: place.lon, accuracy: fix.horizontalAccuracy,
+                                     speed: speed, limit: limit, alerted: isOver, road: place.roadName))
+        }
+        if recorder.isParked(now) {
+            endTrip()
+        } else if recorder.isWorthKeeping, now.timeIntervalSince(tripSavedAt) >= 60 {
+            saveTrip()
+        }
+    }
+
+    private func saveTrip() {
+        guard recorder.isWorthKeeping, let trip = recorder.trip else { return }
+        tripSavedAt = Date()
+        TripStore.shared.save(trip, points: recorder.points)
+    }
+
+    private func endTrip() {
+        guard recorder.trip != nil else { return }
+        saveTrip()
+        recorder = TripRecorder()
     }
 
     /// Returns true when speed must be checked every second.
@@ -227,6 +271,8 @@ final class SpeedEngine: NSObject, ObservableObject, CLLocationManagerDelegate, 
         limit = 0
         road = text
         place = nil
+        currentRoad = nil
+        usesOwnLimit = false
         lead = SpeedLead()
     }
 
@@ -240,10 +286,13 @@ final class SpeedEngine: NSObject, ObservableObject, CLLocationManagerDelegate, 
         let store = RoadStore.shared
         let found = matcher.update(store.around(lat: lat, lon: lon), lat: lat, lon: lon,
                                    heading: heading, accuracy: fix.horizontalAccuracy)
-        limit = found?.limit ?? 0
+        let own = found.flatMap { LimitStore.shared.find($0, lat: lat, lon: lon) }
+        limit = own?.limit ?? found?.limit ?? 0
+        currentRoad = found
+        usesOwnLimit = own != nil
         place = Place(lat: lat, lon: lon, road: found)
         if let found {
-            road = found.limit > 0 ? found.name : "\(found.name) (the map has no limit here)"
+            road = limit > 0 ? found.name : "\(found.name) (the map has no limit here)"
         } else if store.isReady(lat: lat, lon: lon) {
             road = "Not on a mapped road"
         } else {

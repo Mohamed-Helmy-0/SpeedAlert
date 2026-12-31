@@ -1,17 +1,34 @@
 import MapKit
 import SwiftUI
 
-/// Test tool: tap a street to see its limit. Uses the same map data and road search as driving.
+/// Tap a street to see its limit, and to correct it. Uses the same map data and road search as driving.
 struct StreetMapView: View {
+    @State private var found: ReportedRoad?
+    @State private var reporting: ReportedRoad?
+
     var body: some View {
-        TapMap()
+        TapMap { found = $0 }
             .ignoresSafeArea(edges: .bottom)
+            .safeAreaInset(edge: .bottom) {
+                if let found {
+                    Button("Report a different limit") { reporting = found }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+                        .padding()
+                }
+            }
+            .sheet(item: $reporting) { place in
+                NavigationStack { LimitReportView(place: place) }
+            }
             .navigationTitle("Tap a street")
             .navigationBarTitleDisplayMode(.inline)
     }
 }
 
 private struct TapMap: UIViewRepresentable {
+    /// Gets the road that was tapped, or nil when the search starts again.
+    let onFound: (ReportedRoad?) -> Void
+
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> MKMapView {
@@ -25,12 +42,13 @@ private struct TapMap: UIViewRepresentable {
         return map
     }
 
-    func updateUIView(_ map: MKMapView, context: Context) { }
+    func updateUIView(_ map: MKMapView, context: Context) { context.coordinator.onFound = onFound }
 
     static func dismantleUIView(_ map: MKMapView, coordinator: Coordinator) { coordinator.stop() }
 
     @MainActor
     final class Coordinator: NSObject, MKMapViewDelegate {
+        var onFound: ((ReportedRoad?) -> Void)?
         private var pin: MKPointAnnotation?
         private var line: MKPolyline?
         private var retry: Task<Void, Never>?
@@ -41,6 +59,7 @@ private struct TapMap: UIViewRepresentable {
             guard let map = gesture.view as? MKMapView else { return }
             let at = map.convert(gesture.location(in: map), toCoordinateFrom: map)
             retry?.cancel()
+            onFound?(nil)
             if let line { map.removeOverlay(line) }
             line = nil
             if map.region.span.latitudeDelta > 0.08 {
@@ -74,7 +93,10 @@ private struct TapMap: UIViewRepresentable {
             let newLine = MKPolyline(coordinates: path, count: path.count)
             map.addOverlay(newLine)
             line = newLine
-            show(road.limit > 0 ? "\(road.limit) km/h" : "Limit unknown", road.name, at, on: map)
+            let own = LimitStore.shared.find(road, lat: at.latitude, lon: at.longitude)
+            let limit = own?.limit ?? road.limit
+            show(limit > 0 ? "\(limit) km/h" : "Limit unknown", own == nil ? road.name : "\(road.name) (your limit)", at, on: map)
+            onFound?(ReportedRoad(road: road, lat: at.latitude, lon: at.longitude))
         }
 
         private func show(_ title: String, _ text: String, _ at: CLLocationCoordinate2D, on map: MKMapView) {

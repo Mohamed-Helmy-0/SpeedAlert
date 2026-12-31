@@ -12,25 +12,16 @@ final class RuleStore: ObservableObject {
         }
     }
 
-    /// Earlier and undone lists, for undo and redo.
+    /// Earlier lists, for undo.
     @Published private(set) var undoSteps: [[AlertRule]] = []
-    @Published private(set) var redoSteps: [[AlertRule]] = []
 
     private func remember() {
         undoSteps = Array((undoSteps + [rules]).suffix(50))
-        redoSteps = []
     }
 
     func undo() {
         guard let last = undoSteps.popLast() else { return }
-        redoSteps.append(rules)
         rules = last
-    }
-
-    func redo() {
-        guard let next = redoSteps.popLast() else { return }
-        undoSteps.append(rules)
-        rules = next
     }
 
     private init() {
@@ -72,9 +63,16 @@ final class RuleStore: ObservableObject {
 }
 
 struct PlacesView: View {
+    /// What to add, and where the map for it opens.
+    private struct Picking: Identifiable {
+        let id = UUID()
+        let kind: MapPicker.Kind
+        let start: Point
+    }
+
     @ObservedObject private var store = RuleStore.shared
     @State private var editing: AlertRule?
-    @State private var picking: MapPicker.Kind?
+    @State private var picking: Picking?
     /// Where the map opens. Set when the screen appears.
     @State private var start: Point?
 
@@ -90,8 +88,11 @@ struct PlacesView: View {
         .sheet(item: $editing) { rule in
             NavigationStack { PlaceEditor(rule: rule) }
         }
-        .fullScreenCover(item: $picking) { kind in
-            NavigationStack { MapPicker(start: startPoint(), kind: kind) }
+        .fullScreenCover(item: $picking) { picking in
+            NavigationStack { MapPicker(start: picking.start, kind: picking.kind) }
+        }
+        .toolbar {
+            if !store.undoSteps.isEmpty { Button("Undo") { store.undo() } }
         }
         .onAppear {
             store.removeExpired()
@@ -102,11 +103,9 @@ struct PlacesView: View {
     @ViewBuilder
     private var map: some View {
         if let start {
-            RulesMap(rules: mapped, start: mapped.isEmpty ? start : nil)
-                .overlay(alignment: .bottomTrailing) {
-                    UndoButtons(canUndo: !store.undoSteps.isEmpty, canRedo: !store.redoSteps.isEmpty,
-                                undo: store.undo, redo: store.redo)
-                }
+            RulesMap(rules: mapped, start: mapped.isEmpty ? start : nil) { at, _ in
+                picking = Picking(kind: .road, start: Point(lat: at.latitude, lon: at.longitude))
+            }
         } else {
             Color(.secondarySystemBackground)
         }
@@ -117,7 +116,7 @@ struct PlacesView: View {
             Section {
                 HStack(spacing: 10) {
                     ForEach(MapPicker.Kind.allCases) { kind in
-                        Button { picking = kind } label: {
+                        Button { picking = Picking(kind: kind, start: startPoint()) } label: {
                             VStack(spacing: 4) {
                                 Image(systemName: kind.icon).font(.title3)
                                 Text(kind.rawValue).font(.subheadline.bold())
@@ -132,6 +131,8 @@ struct PlacesView: View {
                 }
             } header: {
                 Text("Add from the map")
+            } footer: {
+                Text("Or tap the map above to add a road there.")
             }
             Section {
                 ForEach(store.rules) { rule in

@@ -14,6 +14,7 @@ struct SettingsView: View {
     var body: some View {
         Form {
             whenToAlert
+            limits
             sound
             testing
         }
@@ -34,6 +35,17 @@ struct SettingsView: View {
             Text("When to alert")
         } footer: {
             Text("Below the start speed there is no alert, even above the limit. A saved place can allow its own extra speed.")
+        }
+    }
+
+    private var limits: some View {
+        Section {
+            NavigationLink("Check a street's limit") { StreetMapView() }
+            NavigationLink("My speed limits") { LimitListView() }
+        } header: {
+            Text("Speed limits")
+        } footer: {
+            Text("Correct a limit that is wrong on the map. Your own limits are used at once.")
         }
     }
 
@@ -65,7 +77,6 @@ struct SettingsView: View {
                 Text("Road limit: \(Int(simLimit)) km/h")
                 Slider(value: $simLimit, in: 20...160, step: 10) { Text("Road limit") }
             }
-            NavigationLink("Check a street's limit") { StreetMapView() }
         } header: {
             Text("Testing")
         } footer: {

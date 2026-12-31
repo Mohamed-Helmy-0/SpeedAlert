@@ -13,7 +13,7 @@ jobs:
       - name: Test the speed and road logic
         run: |
           set -o pipefail
-          { swiftc Sources/Logic.swift Sources/Emirate.swift Sources/EmirateBorders.swift Sources/Border.swift Checks/main.swift -o logic-tests && ./logic-tests; } 2>&1 | tee build.log
+          { swiftc Sources/Logic.swift Sources/Emirate.swift Sources/EmirateBorders.swift Sources/Border.swift Sources/Trip.swift Sources/LimitReport.swift Checks/main.swift -o logic-tests && ./logic-tests; } 2>&1 | tee build.log
       - name: Make the Xcode project
         run: |
           brew install xcodegen

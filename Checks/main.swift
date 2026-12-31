@@ -184,4 +184,54 @@ _ = lead.update(speed: 50, accuracy: 0.5, time: 10, now: 10)
 check(!lead.isSteady, "a GPS jump is not trusted")
 check(lead.update(speed: -1, accuracy: -1, time: 11, now: 11) == -1 && !lead.isSteady, "unknown speed stays unknown")
 
+var recorder = TripRecorder()
+/// Drives north at a steady speed, one reading a second.
+var position = 25.0
+var clock = 0.0
+func drive(_ speeds: [Int], limit: Int, allowed: Int = 0, road: String? = "E11") {
+    for speed in speeds {
+        clock += 1
+        position += Double(speed) / 3.6 / 111_320
+        recorder.add(TripReading(time: now.addingTimeInterval(clock), lat: position, lon: 55, accuracy: 5, speed: speed,
+                                 limit: limit, alerted: speed > limit + allowed, road: road))
+    }
+}
+drive([0, 3, 10], limit: 80)
+check(recorder.trip == nil, "walking does not start a trip")
+drive(Array(repeating: 72, count: 50), limit: 80)
+check(abs((recorder.trip?.meters ?? 0) - 980) < 25, "trip distance \(recorder.trip?.meters ?? 0)")
+drive([95], limit: 80)
+drive([72, 72, 72], limit: 80)
+check(recorder.trip?.crossings.isEmpty == true, "one GPS jump is not a crossing")
+drive([85, 90, 88, 79, 86], limit: 80, allowed: 20)
+check(recorder.trip?.crossings.count == 1 && recorder.trip?.crossings.first?.top == 90
+    && recorder.trip?.crossings.first?.alerted == false, "a short dip is still the same crossing")
+drive([70, 70, 70, 90, 105, 110], limit: 80, allowed: 20)
+check(recorder.trip?.crossings.count == 2 && recorder.trip?.crossings.last?.alerted == true, "a second crossing, above the extra speed")
+drive([110, 110, 110], limit: 60, road: "Exit")
+check(recorder.trip?.crossings.map(\.limit) == [80, 80, 60], "a lower limit starts a new crossing")
+drive([110, 110], limit: 0)
+check(recorder.trip?.crossings.count == 3, "no crossing where the limit is unknown")
+check(recorder.trip?.from == "E11" && recorder.trip?.topSpeed == 110 && Set(recorder.points.map(\.level)) == [0, 1, 2], "trip facts")
+let driveEnd = now.addingTimeInterval(clock)
+drive(Array(repeating: 0, count: 200), limit: 60)
+check(!recorder.isParked(driveEnd.addingTimeInterval(299)) && recorder.isParked(driveEnd.addingTimeInterval(300))
+    && recorder.trip?.end == driveEnd, "a trip ends after five minutes parked")
+check((try? JSONDecoder().decode(Trip.self, from: JSONEncoder().encode(recorder.trip!))) == recorder.trip, "trips can be saved")
+
+func piece(_ id: Int64, _ name: String, _ limit: Int) -> Road { Road(id: id, name: name, limit: limit, oneway: 0, points: roads[0].points) }
+let report = LimitReport(road: piece(1, "Main", 80), lat: 25, lon: 55, limit: 60, radius: 2_000, date: now)
+func ownLimit(_ road: Road, _ lat: Double, _ all: [LimitReport] = [report]) -> Int? {
+    LimitReport.find(all, road: road, lat: lat, lon: 55)?.limit
+}
+check(ownLimit(piece(1, "Main", 80), 25.0) == 60 && ownLimit(piece(2, "Main", 80), 25.01) == 60, "own limit on the road nearby")
+check(ownLimit(piece(2, "Main", 80), 25.03) == nil && ownLimit(piece(2, "Main", 100), 25.0) == nil
+    && ownLimit(piece(3, "Side", 80), 25.0) == nil, "own limit nowhere else")
+let nameless = LimitReport(road: piece(4, "Unnamed service road", 0), lat: 25, lon: 55, limit: 40, radius: 2_000, date: now)
+check(ownLimit(piece(4, "Unnamed service road", 0), 25, [nameless]) == 40
+    && ownLimit(piece(5, "Unnamed service road", 0), 25, [nameless]) == nil, "own limit on an unnamed road")
+let newer = LimitReport(road: piece(2, "Main", 80), lat: 25, lon: 55, limit: 70, radius: 2_000, date: now.addingTimeInterval(9))
+check(ownLimit(piece(1, "Main", 80), 25, [newer, report]) == 70, "the newest own limit wins")
+check((try? JSONDecoder().decode(LimitReport.self, from: JSONEncoder().encode(report))) == report, "own limits can be saved")
+
 if failures > 0 { exit(1) }

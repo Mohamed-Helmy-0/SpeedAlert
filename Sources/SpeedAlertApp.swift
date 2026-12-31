@@ -11,6 +11,8 @@ struct SpeedAlertApp: App {
                     .tabItem { Label("Drive", systemImage: "speedometer") }
                 NavigationStack { PlacesView() }
                     .tabItem { Label("Places", systemImage: "mappin.and.ellipse") }
+                NavigationStack { TripsView() }
+                    .tabItem { Label("Trips", systemImage: "clock.arrow.circlepath") }
                 NavigationStack { SettingsView() }
                     .tabItem { Label("Settings", systemImage: "slider.horizontal.3") }
             }
