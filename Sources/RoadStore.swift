@@ -88,6 +88,23 @@ final class RoadStore {
         return nil
     }
 
+    private static func request(_ query: String) -> URLRequest {
+        var request = URLRequest(url: server)
+        request.httpMethod = "POST"
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        let text = query.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+        request.httpBody = Data("data=\(text)".utf8)
+        return request
+    }
+
+    /// Asks the map server something else, such as a city border.
+    func ask(_ query: String) async throws -> Data {
+        let (data, response) = try await session.data(for: Self.request(query))
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw MapSquare.ServerBusy() }
+        return data
+    }
+
     private func finish(_ key: MapSquare.Key, _ roads: [Road]) {
         if loaded.count > 12 { loaded.removeAll() }
         loaded[key] = roads
@@ -95,13 +112,7 @@ final class RoadStore {
     }
 
     private func download(_ key: MapSquare.Key, file: URL, old: [Road]?) {
-        var request = URLRequest(url: Self.server)
-        request.httpMethod = "POST"
-        request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
-        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        let text = key.query.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
-        request.httpBody = Data("data=\(text)".utf8)
-        session.dataTask(with: request) { data, response, problem in
+        session.dataTask(with: Self.request(key.query)) { data, response, problem in
             var roads: [Road]?
             var message = problem?.localizedDescription
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0

@@ -317,6 +317,11 @@ struct AlertRule: Codable, Identifiable, Equatable {
     var maxLimit: Int?
     /// The parts of the road known when it was picked on the map. Only for drawing.
     var lines: [[Point]]?
+    /// Set for a city picked on the map. Used like an emirate's border.
+    var border: [[Point]]?
+
+    var hasBorder: Bool { emirate != nil || border != nil }
+    var outlines: [[Point]] { emirate.flatMap(Emirate.find)?.outlines ?? border ?? [] }
 
     /// The extra speed on a date. It is 0 once the emirate has ended its speed buffer.
     func allowedExtra(_ now: Date) -> Int {
@@ -330,7 +335,7 @@ struct AlertRule: Codable, Identifiable, Equatable {
 
     func covers(_ place: Place, now: Date) -> Bool {
         guard isActive(now) else { return false }
-        if let emirate { return Emirate.find(emirate)?.contains(lat: place.lat, lon: place.lon) ?? false }
+        if hasBorder { return Border.contains(outlines, lat: place.lat, lon: place.lon) }
         guard place.distance(lat: lat, lon: lon) <= radius else { return false }
         if let roadName { return roadName == place.roadName }
         if let roadID { return roadID == place.roadID }

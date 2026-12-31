@@ -12,6 +12,27 @@ final class RuleStore: ObservableObject {
         }
     }
 
+    /// Earlier and undone lists, for undo and redo.
+    @Published private(set) var undoSteps: [[AlertRule]] = []
+    @Published private(set) var redoSteps: [[AlertRule]] = []
+
+    private func remember() {
+        undoSteps = Array((undoSteps + [rules]).suffix(50))
+        redoSteps = []
+    }
+
+    func undo() {
+        guard let last = undoSteps.popLast() else { return }
+        redoSteps.append(rules)
+        rules = last
+    }
+
+    func redo() {
+        guard let next = redoSteps.popLast() else { return }
+        undoSteps.append(rules)
+        rules = next
+    }
+
     private init() {
         if let data = UserDefaults.standard.data(forKey: Self.key),
            let saved = try? JSONDecoder().decode([AlertRule].self, from: data) {
@@ -20,6 +41,7 @@ final class RuleStore: ObservableObject {
     }
 
     func add(_ choice: QuickChoice, at place: Place) {
+        remember()
         let now = Date()
         // The new choice replaces a temporary one for the same place.
         let kept = rules.filter { $0.isActive(now) && !($0.until != nil && $0.covers(place, now: now)) }
@@ -27,13 +49,19 @@ final class RuleStore: ObservableObject {
     }
 
     func save(_ rule: AlertRule) {
+        if rules.contains(rule) { return }
+        remember()
         if let i = rules.firstIndex(where: { $0.id == rule.id }) { rules[i] = rule } else { rules.append(rule) }
     }
 
-    func delete(_ ids: Set<UUID>) { rules.removeAll { ids.contains($0.id) } }
+    func delete(_ ids: Set<UUID>) {
+        remember()
+        rules.removeAll { ids.contains($0.id) }
+    }
 
     /// Applies all the changes made on the map at once.
     func change(adding new: [AlertRule], removing ids: Set<UUID>) {
+        remember()
         rules = rules.filter { !ids.contains($0.id) } + new
     }
 
@@ -44,69 +72,112 @@ final class RuleStore: ObservableObject {
 }
 
 struct PlacesView: View {
-    @EnvironmentObject private var engine: SpeedEngine
     @ObservedObject private var store = RuleStore.shared
     @State private var editing: AlertRule?
-    @State private var picking = false
+    @State private var picking: MapPicker.Kind?
+    /// Where the map opens. Set when the screen appears.
+    @State private var start: Point?
 
     var body: some View {
-        List {
-            Section {
-                Button { picking = true } label: { Label("Choose on the map", systemImage: "map") }
-            } footer: {
-                Text("Tap roads, areas or cities to select or deselect them.")
-            }
-            if !mapped.isEmpty {
-                Section {
-                    RulesMap(rules: mapped).frame(height: 280).listRowInsets(EdgeInsets())
-                    NavigationLink("Open the big map") {
-                        RulesMap(rules: mapped)
-                            .ignoresSafeArea(edges: .bottom)
-                            .navigationTitle("Saved places")
-                            .navigationBarTitleDisplayMode(.inline)
-                    }
-                } footer: {
-                    Text("Orange allows extra speed. Grey ignores alerts. Pins show where the limit changes. Borders © OpenStreetMap contributors.")
-                }
-            }
-            let missing = Emirate.all.filter { emirate in !store.rules.contains { $0.emirate == emirate.id } }
-            if !missing.isEmpty {
-                Section {
-                    ForEach(missing, id: \.id) { emirate in
-                        Button(addTitle(emirate)) { store.save(emirate.rule) }
-                    }
-                } footer: {
-                    Text("Uses the real border. Extra speed is for roads with a limit up to 120. Abu Dhabi has no speed buffer, and Dubai ends its buffer on 1 March 2027. Rules can change, so check them yourself.")
-                }
-            }
-            Section {
-                ForEach(store.rules) { rule in
-                    Button { editing = rule } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(rule.name).foregroundColor(.primary)
-                            Text(summary(rule)).font(.subheadline).foregroundColor(.secondary)
-                        }
-                    }
-                }
-                .onDelete { rows in store.delete(Set(rows.map { store.rules[$0].id })) }
-            } footer: {
-                Text(store.rules.isEmpty
-                     ? "Nothing saved yet. Tap + to add an area, or hold an alert and pick a choice."
-                     : "Tap to change. Swipe left to delete.")
+        GeometryReader { space in
+            VStack(spacing: 0) {
+                map.frame(height: space.size.height * 0.4)
+                list
             }
         }
-        .navigationTitle("Saved roads and areas")
+        .navigationTitle("Places")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            Button { editing = newArea() } label: { Label("Add area", systemImage: "plus") }
-        }
         .sheet(item: $editing) { rule in
             NavigationStack { PlaceEditor(rule: rule) }
         }
-        .fullScreenCover(isPresented: $picking) {
-            NavigationStack { MapPicker(start: startPoint()) }
+        .fullScreenCover(item: $picking) { kind in
+            NavigationStack { MapPicker(start: startPoint(), kind: kind) }
         }
-        .onAppear { store.removeExpired() }
+        .onAppear {
+            store.removeExpired()
+            if start == nil { start = startPoint() }
+        }
+    }
+
+    @ViewBuilder
+    private var map: some View {
+        if let start {
+            RulesMap(rules: mapped, start: mapped.isEmpty ? start : nil)
+                .overlay(alignment: .bottomTrailing) {
+                    UndoButtons(canUndo: !store.undoSteps.isEmpty, canRedo: !store.redoSteps.isEmpty,
+                                undo: store.undo, redo: store.redo)
+                }
+        } else {
+            Color(.secondarySystemBackground)
+        }
+    }
+
+    private var list: some View {
+        List {
+            Section {
+                HStack(spacing: 10) {
+                    ForEach(MapPicker.Kind.allCases) { kind in
+                        Button { picking = kind } label: {
+                            VStack(spacing: 4) {
+                                Image(systemName: kind.icon).font(.title3)
+                                Text(kind.rawValue).font(.subheadline.bold())
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 60)
+                            .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 16))
+                        }
+                        // Without this a tap anywhere in the row would press every button.
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Add \(kind.rawValue.lowercased()) from the map")
+                    }
+                }
+            } header: {
+                Text("Add from the map")
+            }
+            Section {
+                ForEach(store.rules) { rule in
+                    Button { editing = rule } label: { row(rule) }
+                }
+                .onDelete { rows in store.delete(Set(rows.map { store.rules[$0].id })) }
+            } header: {
+                Text("Saved")
+            } footer: {
+                Text(store.rules.isEmpty
+                     ? "Nothing saved yet. Choose Road, Area or City above, or hold an alert and pick a choice."
+                     : "Tap to change. Swipe left to delete. On the map, orange allows extra speed and grey ignores alerts. Borders © OpenStreetMap contributors.")
+            }
+            if !missing.isEmpty {
+                Section {
+                    DisclosureGroup("Add a UAE emirate") {
+                        ForEach(missing, id: \.id) { emirate in
+                            Button(addTitle(emirate)) { store.save(emirate.rule) }
+                        }
+                    }
+                } footer: {
+                    Text("Extra speed is for roads with a limit up to 120. Abu Dhabi has no speed buffer, and Dubai ends its buffer on 1 March 2027. Rules can change, so check them yourself.")
+                }
+            }
+        }
+    }
+
+    private func row(_ rule: AlertRule) -> some View {
+        let kind: MapPicker.Kind = rule.hasBorder ? .city : rule.isRoad ? .road : .area
+        return HStack(spacing: 12) {
+            Image(systemName: kind.icon)
+                .foregroundColor(.white)
+                .frame(width: 36, height: 36)
+                .background(rule.ignore ? Color(red: 0.36, green: 0.38, blue: 0.41) : Color(red: 0.72, green: 0.32, blue: 0),
+                            in: RoundedRectangle(cornerRadius: 10))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(rule.name).font(.headline).foregroundColor(.primary)
+                Text(summary(rule)).font(.subheadline).foregroundColor(.secondary)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private var missing: [Emirate] {
+        Emirate.all.filter { emirate in !store.rules.contains { $0.emirate == emirate.id } }
     }
 
     /// The simulated car's place is out at sea, so it is left out.
@@ -123,7 +194,7 @@ struct PlacesView: View {
         if !rule.ignore, extra > 0, let end = rule.emirate.flatMap(Emirate.find)?.extraEnds {
             text += " until \(end.formatted(date: .abbreviated, time: .omitted))"
         }
-        if rule.emirate != nil {
+        if rule.hasBorder {
             text += ", inside the border"
         } else {
             text += rule.isRoad ? ", this road" : ", every road"
@@ -135,20 +206,36 @@ struct PlacesView: View {
     }
 
     private func startPoint() -> Point {
-        var lat = 25.2048, lon = 55.2708
-        if let place = engine.place, place != .simulated {
-            lat = place.lat
-            lon = place.lon
-        } else if let here = CLLocationManager().location?.coordinate {
-            lat = here.latitude
-            lon = here.longitude
+        guard let here = CLLocationManager().location?.coordinate else { return Point(lat: 25.2048, lon: 55.2708) }
+        return Point(lat: here.latitude, lon: here.longitude)
+    }
+}
+
+/// Undo and redo, for the corner of a map.
+struct UndoButtons: View {
+    let canUndo: Bool
+    let canRedo: Bool
+    let undo: () -> Void
+    let redo: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            button("Undo", "arrow.uturn.backward", enabled: canUndo, action: undo)
+            button("Redo", "arrow.uturn.forward", enabled: canRedo, action: redo)
         }
-        return Point(lat: lat, lon: lon)
+        .padding(12)
+        .padding(.bottom, 16)
     }
 
-    private func newArea() -> AlertRule {
-        let start = startPoint()
-        return AlertRule(name: "New area", lat: start.lat, lon: start.lon, radius: 5_000, ignore: false)
+    private func button(_ title: String, _ icon: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon).font(.title3.bold())
+                .foregroundColor(enabled ? .primary : .secondary)
+                .frame(width: 48, height: 48)
+                .background(.regularMaterial, in: Circle())
+        }
+        .disabled(!enabled)
+        .accessibilityLabel(title)
     }
 }
 
@@ -187,13 +274,13 @@ private struct PlaceEditor: View {
                 .pickerStyle(.segmented)
                 if !rule.ignore {
                     Stepper("Up to \(rule.extra) km/h over the limit", value: $rule.extra, in: 0...60, step: 5)
-                    Toggle("Not on faster roads", isOn: hasMaxLimit)
+                    Toggle("No extra speed on fast roads", isOn: hasMaxLimit)
                     if let end = rule.emirate.flatMap(Emirate.find)?.extraEnds {
                         Text("\(rule.name) ends its speed buffer on \(end.formatted(date: .abbreviated, time: .omitted)). From then no extra speed is used here.")
                             .font(.subheadline).foregroundColor(.orange)
                     }
                     if rule.maxLimit != nil {
-                        Stepper("Only where the limit is \(maxLimit.wrappedValue) or less", value: maxLimit, in: 40...160, step: 10)
+                        Stepper("Extra speed only on roads up to \(maxLimit.wrappedValue) km/h", value: maxLimit, in: 40...160, step: 10)
                     }
                 }
                 if let until = rule.until {
@@ -201,7 +288,7 @@ private struct PlaceEditor: View {
                     Button("Keep always") { rule.until = nil }
                 }
             }
-            if rule.emirate != nil {
+            if rule.hasBorder {
                 Section {
                     RulesMap(rules: [rule]).frame(height: 360).listRowInsets(EdgeInsets())
                 } header: {
@@ -224,8 +311,16 @@ private struct PlaceEditor: View {
                     Text("Tap the map to move the circle.")
                 }
             }
+            if RuleStore.shared.rules.contains(where: { $0.id == rule.id }) {
+                Section {
+                    Button("Delete", role: .destructive) {
+                        RuleStore.shared.delete([rule.id])
+                        dismiss()
+                    }
+                }
+            }
         }
-        .navigationTitle(rule.emirate != nil ? "Emirate" : rule.isRoad ? "Road" : "Area")
+        .navigationTitle(rule.hasBorder ? "City" : rule.isRoad ? "Road" : "Area")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
@@ -244,6 +339,7 @@ struct RulesMap: UIViewRepresentable {
     let rules: [AlertRule]
     /// Opens here and stays where the user moves it. Without it the map fits the saved places.
     var start: Point?
+    var startMeters = 1_500.0
     /// Gets the point, and how many degrees of latitude the map shows.
     var onTap: ((CLLocationCoordinate2D, Double) -> Void)?
 
@@ -265,7 +361,7 @@ struct RulesMap: UIViewRepresentable {
         }
         if let start {
             let center = CLLocationCoordinate2D(latitude: start.lat, longitude: start.lon)
-            map.setRegion(MKCoordinateRegion(center: center, latitudinalMeters: 1_500, longitudinalMeters: 1_500), animated: false)
+            map.setRegion(MKCoordinateRegion(center: center, latitudinalMeters: startMeters, longitudinalMeters: startMeters), animated: false)
         }
         return map
     }
@@ -314,8 +410,8 @@ struct RulesMap: UIViewRepresentable {
         }
 
         private func shapes(_ rule: AlertRule) -> [MKShape & MKOverlay] {
-            if let emirate = rule.emirate.flatMap(Emirate.find) {
-                return emirate.outlines.map { outline in
+            if rule.hasBorder {
+                return rule.outlines.map { outline in
                     let path = outline.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
                     return MKPolygon(coordinates: path, count: path.count)
                 }

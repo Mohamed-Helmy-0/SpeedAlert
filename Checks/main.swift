@@ -136,6 +136,33 @@ check(ruling([dubai], spotAt(25.1972, 55.2744), after: bufferEnd - 1).margin == 
 var drawnRoad = ignoreRoad
 drawnRoad.lines = [roads[0].points]
 check((try? JSONDecoder().decode(AlertRule.self, from: JSONEncoder().encode(drawnRoad))) == drawnRoad, "roads picked on the map can be saved")
+let corners = [Point(lat: 10, lon: 10), Point(lat: 10, lon: 11), Point(lat: 11, lon: 11), Point(lat: 11, lon: 10)]
+let hole = [Point(lat: 10.4, lon: 10.4), Point(lat: 10.4, lon: 10.6), Point(lat: 10.6, lon: 10.5), Point(lat: 10.4, lon: 10.4)]
+let pieces = [[corners[0], corners[1], corners[2]], [corners[0], corners[3], corners[2]], hole]
+let joined = (try? Border.join(pieces)) ?? []
+check(joined.count == 2 && joined.allSatisfy { $0.first == $0.last }, "border pieces join in any direction")
+check(Border.contains(joined, lat: 10.2, lon: 10.2) && !Border.contains(joined, lat: 10.45, lon: 10.5)
+    && !Border.contains(joined, lat: 12, lon: 10.5), "a city border with a hole")
+check((try? Border.join([pieces[0]])) == nil, "a border with a gap is refused")
+let wobbly = [corners[0], Point(lat: 10.00001, lon: 10.5)] + corners.dropFirst() + [corners[0]]
+check(Border.simplify(wobbly, tolerance: 30) == corners + [corners[0]], "borders are simplified without losing corners")
+let cityList = """
+{"elements":[
+{"type":"relation","id":1,"bounds":{"minlat":40,"minlon":-80,"maxlat":45,"maxlon":-72},"tags":{"name":"State"}},
+{"type":"relation","id":2,"bounds":{"minlat":40.5,"minlon":-74.2,"maxlat":40.9,"maxlon":-73.7},"tags":{"name":"X","name:en":"Big city"}},
+{"type":"relation","id":3,"bounds":{"minlat":40.7,"minlon":-74.0,"maxlat":40.8,"maxlon":-73.9},"tags":{"name":"District"}}]}
+"""
+check((try? Border.parseChoices(Data(cityList.utf8)).map(\.name)) == ["District", "Big city"], "cities to pick: smallest first, too big left out")
+let cityShape = """
+{"elements":[{"type":"relation","id":2,"tags":{},"bounds":{"minlat":10,"minlon":10,"maxlat":11,"maxlon":11},"members":[
+{"type":"node","ref":5,"role":"admin_centre","lat":10.5,"lon":10.5},
+{"type":"way","ref":6,"role":"outer","geometry":[{"lat":10,"lon":10},{"lat":10,"lon":11},{"lat":11,"lon":11}]},
+{"type":"way","ref":7,"role":"outer","geometry":[{"lat":10,"lon":10},{"lat":11,"lon":10},{"lat":11,"lon":11}]}]}]}
+"""
+var city = AlertRule(name: "City", lat: 10.5, lon: 10.5, radius: 100_000, ignore: true)
+city.border = try? Border.parseOutlines(Data(cityShape.utf8))
+check(ruling([city], spotAt(10.9, 10.1)).ignored && !ruling([city], spotAt(11.1, 10.5)).ignored, "a city rule works inside its border only")
+check((try? JSONDecoder().decode(AlertRule.self, from: JSONEncoder().encode(city))) == city, "city rules can be saved")
 var ownArea = allowArea
 ownArea.lat = 25.1972
 ownArea.lon = 55.2744

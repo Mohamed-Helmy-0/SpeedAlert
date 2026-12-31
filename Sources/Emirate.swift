@@ -69,17 +69,7 @@ struct Emirate {
                          radius: 100_000, ignore: false, extra: extra, emirate: id, maxLimit: maxLimit)
     }
 
-    /// Counts border crossings to the east. An odd number means inside.
-    func contains(lat: Double, lon: Double) -> Bool {
-        var inside = false
-        for outline in outlines {
-            for (a, b) in zip(outline, outline.dropFirst()) where (a.lat > lat) != (b.lat > lat) {
-                let crossing = a.lon + (b.lon - a.lon) * (lat - a.lat) / (b.lat - a.lat)
-                if lon < crossing { inside.toggle() }
-            }
-        }
-        return inside
-    }
+    func contains(lat: Double, lon: Double) -> Bool { Border.contains(outlines, lat: lat, lon: lon) }
 
     private static func parse(_ text: String) -> [Point] {
         text.split(whereSeparator: { $0 == " " || $0 == "\n" }).compactMap { pair in

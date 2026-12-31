@@ -80,7 +80,7 @@ final class SpeedEngine: NSObject, ObservableObject, CLLocationManagerDelegate, 
         if isResting { return "Saving battery" }
         if speed < 0 { return "Waiting for GPS" }
         if ruling.ignored { return "Alerts ignored here" }
-        if isOver { return "OVER SPEED" }
+        if isOver { return "Slow down" }
         if limit > 0 && speed > limit { return "Above the limit, no alert" }
         return limit > 0 ? "Speed OK" : "Speed limit unknown"
     }
