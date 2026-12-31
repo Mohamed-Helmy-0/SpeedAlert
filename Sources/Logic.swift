@@ -86,7 +86,7 @@ func autoSpeed(limit: Int, elapsed: Double) -> Int {
     return limit - 20 + Int((40 * (t < 1 ? t : 2 - t)).rounded())
 }
 
-struct Point: Decodable, Equatable {
+struct Point: Codable, Equatable {
     let lat: Double
     let lon: Double
 }
@@ -315,6 +315,14 @@ struct AlertRule: Codable, Identifiable, Equatable {
     var emirate: String?
     /// Extra speed only where the limit is this or less, or nil for every limit.
     var maxLimit: Int?
+    /// The parts of the road known when it was picked on the map. Only for drawing.
+    var lines: [[Point]]?
+
+    /// The extra speed on a date. It is 0 once the emirate has ended its speed buffer.
+    func allowedExtra(_ now: Date) -> Int {
+        if let end = emirate.flatMap(Emirate.find)?.extraEnds, now >= end { return 0 }
+        return extra
+    }
 
     var isRoad: Bool { roadName != nil || roadID != nil }
 
@@ -359,8 +367,8 @@ struct AlertRule: Codable, Identifiable, Equatable {
             ($0.isRoad ? 0 : 1, $0.radius) < ($1.isRoad ? 0 : 1, $1.radius)
         }
         if let best {
-            result.margin = best.extra
-            result.hasAllowance = true
+            result.margin = best.allowedExtra(now)
+            result.hasAllowance = result.margin > 0
         }
         return result
     }

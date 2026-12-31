@@ -120,6 +120,22 @@ for gate in Emirate.dubai.gates {
           "\(gate.detail): extra speed starts when 140 ends")
 }
 check(ruling([dubai], spotAt(24.80, 54.90), limit: 110).margin == 5, "no extra speed before Dubai")
+for (city, lat, lon) in [("Dubai", 25.1972, 55.2744), ("Abu Dhabi", 24.4539, 54.3773), ("Abu Dhabi", 24.2075, 55.7447),
+                         ("Sharjah", 25.3463, 55.4209), ("Sharjah", 25.3313, 56.3420), ("Ajman", 25.4052, 55.5136),
+                         ("Umm Al Quwain", 25.5647, 55.5552), ("Ras Al Khaimah", 25.7895, 55.9432),
+                         ("Fujairah", 25.1288, 56.3265)] {
+    let found = Emirate.all.filter { $0.contains(lat: lat, lon: lon) }.map(\.name)
+    check(found == [city], "\(lat), \(lon) is only in \(city) \(found)")
+}
+check(Emirate.all.allSatisfy { $0.outlines.allSatisfy { $0.count > 3 && $0.first == $0.last } }, "every border is closed")
+let inAbuDhabi = ruling([Emirate.abuDhabi.rule], spotAt(24.4539, 54.3773), limit: 140)
+check(inAbuDhabi.margin == 0 && !inAbuDhabi.hasAllowance, "Abu Dhabi has no speed buffer")
+let bufferEnd = ISO8601DateFormatter().date(from: "2027-03-01T00:00:00+04:00")!.timeIntervalSince(now)
+check(ruling([dubai], spotAt(25.1972, 55.2744), after: bufferEnd - 1).margin == 20
+    && ruling([dubai], spotAt(25.1972, 55.2744), after: bufferEnd).margin == 0, "Dubai's buffer ends on 1 March 2027")
+var drawnRoad = ignoreRoad
+drawnRoad.lines = [roads[0].points]
+check((try? JSONDecoder().decode(AlertRule.self, from: JSONEncoder().encode(drawnRoad))) == drawnRoad, "roads picked on the map can be saved")
 var ownArea = allowArea
 ownArea.lat = 25.1972
 ownArea.lon = 55.2744

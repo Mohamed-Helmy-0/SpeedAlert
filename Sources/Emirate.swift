@@ -11,25 +11,54 @@ struct Emirate {
 
     let id: String
     let name: String
-    /// Extra km/h, and the highest limit it is used for.
+    /// Extra km/h, and the highest limit it is used for, or nil for every limit.
     let extra: Int
-    let maxLimit: Int
+    let maxLimit: Int?
     let gates: [Gate]
     /// Closed outlines. More than one when parts lie apart, such as Hatta.
     let outlines: [[Point]]
+    /// When the emirate ends its speed buffer, if announced.
+    var extraEnds: Date?
 
-    static let all = [dubai]
+    static let all = [dubai, abuDhabi, sharjah, ajman, ummAlQuwain, rasAlKhaimah, fujairah]
 
     static func find(_ id: String) -> Emirate? { all.first { $0.id == id } }
 
     /// The border is up to 2 km before the signs where 140 ends, so 140 roads get no extra speed.
+    /// Dubai ends its speed buffer on 1 March 2027, local time.
     static let dubai = Emirate(
         id: "dubai", name: "Dubai", extra: 20, maxLimit: 120,
         gates: [
             Gate(title: "140 to 110", detail: "E311 towards Dubai", point: Point(lat: 24.86821, lon: 55.02411)),
             Gate(title: "140 to 120", detail: "E11 towards Dubai", point: Point(lat: 24.90945, lon: 54.95545))
         ],
-        outlines: dubaiBorder.map(parse))
+        outlines: dubaiBorder.map(parse),
+        extraEnds: Date(timeIntervalSince1970: 1_803_844_800))
+
+    /// Abu Dhabi has had no speed buffer since August 2018.
+    static let abuDhabi = Emirate(
+        id: "abudhabi", name: "Abu Dhabi", extra: 0, maxLimit: nil, gates: [],
+        outlines: EmirateBorders.abuDhabi.map(parse))
+
+    static let sharjah = Emirate(
+        id: "sharjah", name: "Sharjah", extra: 20, maxLimit: 120, gates: [],
+        outlines: EmirateBorders.sharjah.map(parse))
+
+    static let ajman = Emirate(
+        id: "ajman", name: "Ajman", extra: 20, maxLimit: 120, gates: [],
+        outlines: EmirateBorders.ajman.map(parse))
+
+    static let ummAlQuwain = Emirate(
+        id: "ummalquwain", name: "Umm Al Quwain", extra: 20, maxLimit: 120, gates: [],
+        outlines: EmirateBorders.ummAlQuwain.map(parse))
+
+    static let rasAlKhaimah = Emirate(
+        id: "rasalkhaimah", name: "Ras Al Khaimah", extra: 20, maxLimit: 120, gates: [],
+        outlines: EmirateBorders.rasAlKhaimah.map(parse))
+
+    static let fujairah = Emirate(
+        id: "fujairah", name: "Fujairah", extra: 20, maxLimit: 120, gates: [],
+        outlines: EmirateBorders.fujairah.map(parse))
 
     var rule: AlertRule {
         let points = outlines.joined()

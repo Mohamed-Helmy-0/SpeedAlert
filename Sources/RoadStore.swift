@@ -48,6 +48,17 @@ final class RoadStore {
         roads(MapSquare.key(lat: lat, lon: lon))
     }
 
+    /// The downloaded parts of the same road near a place, for drawing it.
+    func pieces(of place: Place, within radius: Double) -> [[Point]] {
+        var seen: Set<Int64> = []
+        return loaded.values.joined().filter { road in
+            let other = Place(lat: 0, lon: 0, road: road)
+            return other.roadName == place.roadName && other.roadID == place.roadID
+                && road.points.contains { place.distance(lat: $0.lat, lon: $0.lon) <= radius }
+                && seen.insert(road.id).inserted
+        }.map(\.points)
+    }
+
     func isReady(lat: Double, lon: Double) -> Bool {
         loaded[MapSquare.key(lat: lat, lon: lon)] != nil
     }
