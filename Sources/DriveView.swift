@@ -161,6 +161,9 @@ struct DriveView: View {
         if engine.isOver { return "\(engine.speed - engine.limit) km/h over the limit" }
         if engine.speed < 0 { return "No speed alerts yet" }
         if engine.ruling.ignored { return "You chose this in Places" }
+        if engine.limit > 0, let quiet = engine.quiet {
+            return quiet == .link ? "Ramp or link road" : "No known radar on this road nearby"
+        }
         if engine.limit <= 0 { return "No alerts without a limit. Follow the road signs" }
         return "Alerts above \(max(engine.limit + engine.ruling.margin, Int(minSpeed) - 1)) km/h"
     }

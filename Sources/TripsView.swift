@@ -127,7 +127,7 @@ private struct TripDetail: View {
                         Text(title(trip)).font(.headline)
                         Text(facts(trip))
                     } footer: {
-                        Text("Blue is within the limit. Orange is above it but within your extra speed. Red is above that too.")
+                        Text("Blue is within the limit. Orange is above it where you chose no alert. Red is where you were alerted.")
                     }
                     Section(countText(trip)) {
                         ForEach(trip.crossings) { crossing in
@@ -146,7 +146,7 @@ private struct TripDetail: View {
         HStack(spacing: 12) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundColor(crossing.alerted ? .red : .orange)
-                .accessibilityLabel(crossing.alerted ? "Above your extra speed" : "Within your extra speed")
+                .accessibilityLabel(crossing.alerted ? "Alerted" : "No alert")
             VStack(alignment: .leading, spacing: 4) {
                 Text("\(crossing.top) km/h in a \(crossing.limit) zone").font(.headline).foregroundColor(.primary)
                 Text("\(crossing.road ?? "Unnamed road"), \(crossing.start.formatted(date: .omitted, time: .shortened)), for \(lengthText(crossing.seconds))")

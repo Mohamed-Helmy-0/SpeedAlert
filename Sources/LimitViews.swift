@@ -120,7 +120,7 @@ struct LimitListView: View {
                 .onDelete { rows in store.delete(Set(rows.map { store.reports[$0].id })) }
             } footer: {
                 Text(store.reports.isEmpty
-                     ? "Nothing saved yet. When a limit is wrong, tap Wrong limit? under the sign in Drive, or use Check a street's limit in Settings."
+                     ? "Nothing saved yet. When a limit is wrong, tap Wrong limit? under the sign in Drive, or use Street limits and radars in Settings."
                      : "Swipe left to delete and use the map's limit again.")
             }
         }

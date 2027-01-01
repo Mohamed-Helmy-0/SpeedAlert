@@ -9,11 +9,14 @@ struct SettingsView: View {
     @AppStorage(Keys.margin) private var margin = 0.0
     @AppStorage(Keys.ignoreSilent) private var ignoreSilent = true
     @AppStorage(Keys.minSpeed) private var minSpeed = 0.0
+    @AppStorage(Keys.skipLinks) private var skipLinks = false
+    @AppStorage(Keys.onlyRadars) private var onlyRadars = false
     @AppStorage(Keys.tone) private var tone = Tone.buzzer.rawValue
 
     var body: some View {
         Form {
             whenToAlert
+            whereToAlert
             limits
             sound
             testing
@@ -38,9 +41,22 @@ struct SettingsView: View {
         }
     }
 
+    private var whereToAlert: some View {
+        Section {
+            Toggle("Ignore ramps and link roads", isOn: $skipLinks)
+            Toggle("Alert only on roads with radars", isOn: $onlyRadars)
+        } header: {
+            Text("Where to alert")
+        } footer: {
+            Text(onlyRadars
+                 ? "You get no alert on a road without a known radar within 5 km. New, mobile and unmapped radars are not known, so you can still be fined there. Where no radars can be loaded, alerts stay on."
+                 : "Ramps and link roads are the short, often curved roads from one main road to another.")
+        }
+    }
+
     private var limits: some View {
         Section {
-            NavigationLink("Check a street's limit") { StreetMapView() }
+            NavigationLink("Street limits and radars") { StreetMapView() }
             NavigationLink("My speed limits") { LimitListView() }
         } header: {
             Text("Speed limits")

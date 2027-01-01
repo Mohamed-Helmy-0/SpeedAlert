@@ -7,6 +7,7 @@ import UserNotifications
 enum Keys {
     static let simulate = "simulate", auto = "auto", speed = "simSpeed", limit = "simLimit", margin = "margin"
     static let ignoreSilent = "ignoreSilent", minSpeed = "minSpeed", tone = "tone", recordTrips = "recordTrips"
+    static let skipLinks = "skipLinks", onlyRadars = "onlyRadars"
 }
 
 /// Compares the speed and the limit at every GPS reading, about once a second, and alerts.
@@ -21,6 +22,8 @@ final class SpeedEngine: NSObject, ObservableObject, CLLocationManagerDelegate, 
     @Published private(set) var road = ""
     @Published private(set) var place: Place?
     @Published private(set) var ruling = AlertRule.Ruling(margin: 0)
+    /// Set when a switch in Settings turns alerts off on this road.
+    @Published private(set) var quiet: Quiet?
     @Published var problem: String?
     /// The road under the car, for reporting a wrong limit.
     private(set) var currentRoad: Road?
@@ -86,7 +89,7 @@ final class SpeedEngine: NSObject, ObservableObject, CLLocationManagerDelegate, 
         if !isRunning { return "Stopped" }
         if isResting { return "Saving battery" }
         if speed < 0 { return "Waiting for GPS" }
-        if ruling.ignored { return "Alerts ignored here" }
+        if ruling.ignored || (quiet != nil && limit > 0) { return "Alerts ignored here" }
         if isOver { return "Slow down" }
         if limit > 0 && speed > limit { return "Above the limit, no alert" }
         return limit > 0 ? "Speed OK" : "Speed limit unknown"
@@ -157,6 +160,7 @@ final class SpeedEngine: NSObject, ObservableObject, CLLocationManagerDelegate, 
         road = ""
         place = nil
         ruling = AlertRule.Ruling(margin: 0)
+        quiet = nil
     }
 
     /// Real GPS is checked as each reading arrives. The timer drives the simulated car,
@@ -198,7 +202,8 @@ final class SpeedEngine: NSObject, ObservableObject, CLLocationManagerDelegate, 
 
         let margin = Int(settings.double(forKey: Keys.margin))
         ruling = AlertRule.ruling(RuleStore.shared.rules, at: place, limit: limit, margin: margin, now: Date())
-        let event = logic.update(speed: speed, limit: ruling.ignored ? 0 : limit, margin: ruling.margin,
+        quiet = findQuiet()
+        let event = logic.update(speed: speed, limit: ruling.ignored || quiet != nil ? 0 : limit, margin: ruling.margin,
                                  minSpeed: Int(settings.double(forKey: Keys.minSpeed)),
                                  trusted: !simulated && lead.isSteady,
                                  now: ProcessInfo.processInfo.systemUptime)
@@ -209,6 +214,16 @@ final class SpeedEngine: NSObject, ObservableObject, CLLocationManagerDelegate, 
         case .none: break
         }
         recordTrip(simulated: simulated)
+    }
+
+    private func findQuiet() -> Quiet? {
+        guard let place, currentRoad != nil else { return nil }
+        let settings = UserDefaults.standard
+        let onlyRadars = settings.bool(forKey: Keys.onlyRadars)
+        var radars: [Radar]?
+        if onlyRadars, case .ready(let known) = RadarStore.shared.around(lat: place.lat, lon: place.lon) { radars = known }
+        return Quiet.find(currentRoad, lat: place.lat, lon: place.lon, skipLinks: settings.bool(forKey: Keys.skipLinks),
+                          onlyRadars: onlyRadars, radars: radars)
     }
 
     /// Saves the trip once a minute, so little is lost if iOS closes the app.

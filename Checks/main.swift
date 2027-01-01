@@ -234,4 +234,29 @@ let newer = LimitReport(road: piece(2, "Main", 80), lat: 25, lon: 55, limit: 70,
 check(ownLimit(piece(1, "Main", 80), 25, [newer, report]) == 70, "the newest own limit wins")
 check((try? JSONDecoder().decode(LimitReport.self, from: JSONEncoder().encode(report))) == report, "own limits can be saved")
 
+let radarJSON = """
+{"elements":[
+{"type":"node","id":1,"lat":25.0,"lon":55.0001,"tags":{"highway":"speed_camera"}},
+{"type":"node","id":2,"lat":25.2,"lon":55.5},
+{"type":"way","id":10,"tags":{"highway":"trunk","maxspeed":"100","name":"Main"},"geometry":[{"lat":24.99,"lon":55.0},{"lat":25.01,"lon":55.0}]},
+{"type":"way","id":11,"tags":{"highway":"trunk_link"},"geometry":[{"lat":24.99,"lon":55.0003},{"lat":25.01,"lon":55.0003}]},
+{"type":"way","id":12,"tags":{"highway":"trunk","name":"Far"},"geometry":[{"lat":24.99,"lon":55.0005},{"lat":25.01,"lon":55.0005}]}
+]}
+"""
+let radars = try RadarSquare.parse(Data(radarJSON.utf8))
+check(radars.count == 2 && radars[0].names == ["Main"] && radars[0].ids == [10, 11] && radars[1].ids.isEmpty, "radars and the roads next to them")
+let radarRoads = try MapSquare.parse(Data(radarJSON.utf8))
+check(radarRoads.map(\.isLink) == [false, true, false], "ramps are recognised")
+func quiet(_ road: Road?, _ lat: Double = 25, links: Bool = false, only: Bool = true, _ known: [Radar]? = radars) -> Quiet? {
+    Quiet.find(road, lat: lat, lon: 55, skipLinks: links, onlyRadars: only, radars: known)
+}
+check(quiet(piece(10, "Main", 100)) == nil && quiet(piece(99, "Main", 100), 25.04) == nil, "alerts stay on near a radar on the road")
+check(quiet(piece(99, "Main", 100), 25.05) == .noRadar && quiet(radarRoads[2]) == .noRadar, "quiet far from the radar and on the next road")
+check(quiet(piece(12, "Far", 100), only: false) == nil && quiet(nil) == nil, "quiet only when chosen, and only on a known road")
+check(quiet(radarRoads[2], nil) == nil && quiet(radarRoads[2], []) == nil, "alerts stay on without radar data")
+check(quiet(radarRoads[1], links: true, only: false) == .link && quiet(radarRoads[1], only: false) == nil
+    && quiet(radarRoads[0], links: true, only: false) == nil, "ramps are ignored only when chosen")
+let radarKey = RadarSquare.key(lat: 25.2, lon: 55.27)
+check(radarKey == RadarSquare.Key(y: 50, x: 110) && radarKey.query.contains("(24.94000,54.93") , "radar square \(radarKey.query)")
+
 if failures > 0 { exit(1) }

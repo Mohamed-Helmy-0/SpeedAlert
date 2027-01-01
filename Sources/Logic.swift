@@ -99,19 +99,36 @@ struct Road {
     let limit: Int
     /// 1 = one way in drawing order, -1 = one way against it, 0 = two way.
     let oneway: Int
+    /// A ramp or curve that joins two roads.
+    let isLink: Bool
     let points: [Point]
     let south, north, west, east: Double
 
-    init(id: Int64, name: String, limit: Int, oneway: Int, points: [Point]) {
+    init(id: Int64, name: String, limit: Int, oneway: Int, isLink: Bool = false, points: [Point]) {
         self.id = id
         self.name = name
         self.limit = limit
         self.oneway = oneway
+        self.isLink = isLink
         self.points = points
         south = points.map(\.lat).min() ?? 90
         north = points.map(\.lat).max() ?? -90
         west = points.map(\.lon).min() ?? 180
         east = points.map(\.lon).max() ?? -180
+    }
+
+    /// True when a point is at most this many metres from the road.
+    func isWithin(_ meters: Double, lat: Double, lon: Double) -> Bool {
+        let ky = 111_320.0, kx = ky * cos(lat * .pi / 180)
+        if lat < south - meters / ky || lat > north + meters / ky || lon < west - meters / kx || lon > east + meters / kx { return false }
+        return zip(points, points.dropFirst()).contains { a, b in
+            let ax = (a.lon - lon) * kx, ay = (a.lat - lat) * ky
+            let dx = (b.lon - a.lon) * kx, dy = (b.lat - a.lat) * ky
+            let len2 = dx * dx + dy * dy
+            let t = len2 == 0 ? 0 : max(0, min(1, -(ax * dx + ay * dy) / len2))
+            let px = ax + t * dx, py = ay + t * dy
+            return px * px + py * py <= meters * meters
+        }
     }
 
     /// "80" gives 80, "50 mph" gives 80. Text such as "AE:urban" gives 0.
@@ -242,7 +259,7 @@ enum MapSquare {
             case nil: oneway = type == "motorway" || tags["junction"] == "roundabout" ? 1 : 0
             default: oneway = 0
             }
-            return Road(id: way.id, name: name, limit: limit, oneway: oneway, points: points)
+            return Road(id: way.id, name: name, limit: limit, oneway: oneway, isLink: type.hasSuffix("_link"), points: points)
         }
     }
 }
