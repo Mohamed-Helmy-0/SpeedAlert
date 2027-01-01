@@ -13,7 +13,8 @@ struct Radar {
     /// True when this radar is on the same road, not far away. The map cuts roads into pieces, so names count too.
     func watches(_ road: Road, lat: Double, lon: Double) -> Bool {
         let here = Place(lat: lat, lon: lon, road: road)
-        guard ids.contains(road.id) || here.roadName.map { names.contains($0) } ?? false else { return false }
+        let sameName = here.roadName.map { names.contains($0) } ?? false
+        guard sameName || ids.contains(road.id) else { return false }
         return here.distance(lat: self.lat, lon: self.lon) <= Self.reach
     }
 }

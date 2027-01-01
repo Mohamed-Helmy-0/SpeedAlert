@@ -253,7 +253,7 @@ func quiet(_ road: Road?, _ lat: Double = 25, links: Bool = false, only: Bool = 
 check(quiet(piece(10, "Main", 100)) == nil && quiet(piece(99, "Main", 100), 25.04) == nil, "alerts stay on near a radar on the road")
 check(quiet(piece(99, "Main", 100), 25.05) == .noRadar && quiet(radarRoads[2]) == .noRadar, "quiet far from the radar and on the next road")
 check(quiet(piece(12, "Far", 100), only: false) == nil && quiet(nil) == nil, "quiet only when chosen, and only on a known road")
-check(quiet(radarRoads[2], nil) == nil && quiet(radarRoads[2], []) == nil, "alerts stay on without radar data")
+check(quiet(radarRoads[2], 25, nil) == nil && quiet(radarRoads[2], 25, []) == nil, "alerts stay on without radar data")
 check(quiet(radarRoads[1], links: true, only: false) == .link && quiet(radarRoads[1], only: false) == nil
     && quiet(radarRoads[0], links: true, only: false) == nil, "ramps are ignored only when chosen")
 let radarKey = RadarSquare.key(lat: 25.2, lon: 55.27)
