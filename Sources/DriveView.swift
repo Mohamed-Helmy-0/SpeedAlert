@@ -19,17 +19,36 @@ struct DriveView: View {
 
     var body: some View {
         GeometryReader { space in
-            ScrollView {
-                content(wide: space.size.width > space.size.height)
-                    .padding(.horizontal, 24)
-                    .padding(.vertical, 16)
-                    .frame(maxWidth: .infinity, minHeight: space.size.height)
+            if space.size.width > space.size.height {
+                HStack(spacing: 32) {
+                    VStack(spacing: 8) { speed }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    aboveButtons {
+                        VStack(spacing: 12) {
+                            header
+                            sign(96)
+                            status
+                        }
+                    }
+                }
+                .padding(.horizontal, 24)
+            } else {
+                aboveButtons {
+                    VStack(spacing: 20) {
+                        header
+                        Spacer(minLength: 0)
+                        speed
+                        sign(136)
+                        status
+                        Spacer(minLength: 0)
+                    }
+                }
+                .padding(.horizontal, 24)
             }
         }
         .foregroundColor(ink)
         .background((engine.isOver ? Self.signRed : Color(.systemBackground)).ignoresSafeArea())
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: engine.isOver)
-        .modifier(SolidTabBar())
         .sheet(item: $reporting) { place in
             NavigationStack { LimitReportView(place: place) }
         }
@@ -42,31 +61,20 @@ struct DriveView: View {
         }
     }
 
-    @ViewBuilder
-    private func content(wide: Bool) -> some View {
-        if wide {
-            HStack(spacing: 32) {
-                VStack(spacing: 8) { speed }
-                    .frame(maxWidth: .infinity)
-                VStack(spacing: 12) {
-                    header
-                    sign(96)
-                    status
-                    buttons
+    /// The buttons stay in place. Only what is above them scrolls, when it does not fit.
+    private func aboveButtons<Top: View>(@ViewBuilder _ top: () -> Top) -> some View {
+        let top = top()
+        return VStack(spacing: 0) {
+            GeometryReader { space in
+                ScrollView {
+                    top
+                        .padding(.vertical, 16)
+                        .frame(maxWidth: .infinity, minHeight: space.size.height)
                 }
-                .frame(maxWidth: .infinity)
             }
-        } else {
-            VStack(spacing: 20) {
-                header
-                Spacer(minLength: 0)
-                speed
-                sign(136)
-                status
-                Spacer(minLength: 0)
-                buttons
-            }
+            buttons.padding(.vertical, 12)
         }
+        .frame(maxWidth: .infinity)
     }
 
     private var header: some View {
@@ -203,17 +211,5 @@ private struct BigButton: ButtonStyle {
             .foregroundColor(text)
             .background(fill, in: Capsule())
             .opacity(configuration.isPressed ? 0.7 : 1)
-    }
-}
-
-/// Before iOS 26 the tab bar is see-through here, and its icons would be hard to see on red.
-private struct SolidTabBar: ViewModifier {
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
-            content
-        } else {
-            content.toolbarBackground(.visible, for: .tabBar)
-        }
     }
 }

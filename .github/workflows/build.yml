@@ -42,3 +42,32 @@ jobs:
           name: SpeedAlert-iPhone
           path: SpeedAlert.ipa
           if-no-files-found: error
+  # A picture of the first screen, to see the layout without an iPhone. Never stops the app from being built.
+  picture:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build for the simulator
+        run: |
+          brew install xcodegen
+          xcodegen generate
+          xcodebuild -project SpeedAlert.xcodeproj -scheme SpeedAlert -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO build | tail -5
+      - name: Take the picture
+        run: |
+          phone=$(xcrun simctl list devices available | grep -m1 'iPhone' | grep -oE '[0-9A-F-]{36}')
+          xcrun simctl bootstatus "$phone" -b
+          xcrun simctl install "$phone" build/Build/Products/Debug-iphonesimulator/SpeedAlert.app
+          xcrun simctl launch "$phone" com.speedalert.app
+          sleep 20
+          xcrun simctl io "$phone" screenshot drive.png
+          xcrun simctl ui "$phone" content_size accessibility-extra-large
+          sleep 5
+          xcrun simctl io "$phone" screenshot drive-large-text.png
+      - uses: actions/upload-artifact@v6
+        with:
+          name: pictures
+          path: "*.png"
